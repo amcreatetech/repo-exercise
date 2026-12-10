@@ -132,9 +132,10 @@ class CaramRide(models.Model):
         employee_account = employee.with_company(company).property_account_receivable_id
         if not employee_account:
             raise UserError(_("Employee %s has no receivable (wallet) account.") % employee.name)
-        journal = company.caram_clearing_journal_id or self.env["account.journal"].sudo().search(
+        # nearest clearing journal: the company's own, else its parent's (airport branches have none)
+        journal = company.parent_ids[::-1].caram_clearing_journal_id[:1] or self.env["account.journal"].sudo().search(
             [("type", "=", "general"), ("company_id", "parent_of", company.id)],
-            order="company_id desc", limit=1)  # own journal first, else the parent company's
+            order="company_id desc", limit=1)
         if not journal:
             raise UserError(_("No general journal for company %s.") % company.name)
         date = fields.Date.to_date(date) or fields.Date.context_today(self)
