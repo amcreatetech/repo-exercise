@@ -96,26 +96,39 @@ class CaramRide(models.Model):
         return config.product_id.with_company(company_id)
 
     @api.model
-    def _book_airport_cash_receipt(self, ride_ref, employee, amount, currency, date, company):
-        """An airport employee received an airport ride's fare in cash (Laravel debits his wallet
-        with note "طلب رحلة من المطار#<ride>"). Works whichever request reaches Odoo first:
-        - Damascus -> airport ("receive payment" button): the ride already exists, customer = its rider;
-        - airport -> Damascus (paid on the spot): the withdraw arrives before payRide, so there is no
-          ride yet and the customer is the paying account itself (the employee / company account,
-          which is also the rider Laravel later sends for that ride).
-        Books: customer invoice "Airport ride <ride>" (product type "airport_ride") and
-        Dr employee wallet (receivable, partner = employee) / Cr customer receivable, reconciled.
-        Returns the receipt entry, or None if this ride's fare was already invoiced.
-        """
-        label = f"Airport ride {ride_ref}"
-        Move = self.env["account.move"].sudo()
-        if Move.search_count([("move_type", "=", "out_invoice"), ("ref", "=", label), ("state", "!=", "cancel")]):
-            return None
-        ride = self.sudo().search([("ride_id", "=", ride_ref)], limit=1)
-        company = ride.company_id or company
-        customer = ride.rider_id or employee
-        Move = Move.with_company(company)
+    def _airport_ride_docs(self, label):
+        """Posted customer invoice / credit notes of one airport ride (original + adjustments)."""
+        return self.env["account.move"].sudo().search([
+            ("ref", "in", [label, f"{label} - adjustment"]), ("state", "=", "posted"),
+            ("move_type", "in", ("out_invoice", "out_refund"))])
 
+    @api.model
+    def _airport_doc(self, move_type, customer, amount, currency, date, company, ref):
+        """Post an airport-ride customer invoice (`out_invoice`) or credit note (`out_refund`)."""
+        product = self._get_config_product("airport_ride", company.id)
+        doc = self.env["account.move"].sudo().with_company(company).create({
+            "move_type": move_type,
+            "partner_id": customer.id,
+            "invoice_date": fields.Date.to_date(date) or fields.Date.context_today(self),
+            "currency_id": currency.id,
+            "ref": ref,
+            "invoice_line_ids": [(0, 0, {
+                "product_id": product.id,
+                "name": ref,
+                "quantity": 1,
+                "price_unit": amount,
+            })],
+        })
+        doc.action_post()
+        return doc
+
+    @api.model
+    def _airport_settle(self, docs, employee, amount, currency, date, entry_ref, sign=1):
+        """The airport employee received (sign 1) or gave back (sign -1) `amount` for these ride docs:
+        Dr employee wallet / Cr customer (rider) wallet, reversed for sign -1, reconciled with the
+        docs' open receivable lines so they show as paid. Wallet = the partner's receivable account."""
+        company = docs[:1].company_id
+        customer = docs[:1].partner_id
         employee_account = employee.with_company(company).property_account_receivable_id
         if not employee_account:
             raise UserError(_("Employee %s has no receivable (wallet) account.") % employee.name)
@@ -124,55 +137,140 @@ class CaramRide(models.Model):
         if not journal:
             raise UserError(_("No general journal for company %s.") % company.name)
         date = fields.Date.to_date(date) or fields.Date.context_today(self)
-        product = self._get_config_product("airport_ride", company.id)
-
-        invoice = Move.create({
-            "move_type": "out_invoice",
-            "partner_id": customer.id,
-            "invoice_date": date,
-            "currency_id": currency.id,
-            "ref": label,
-            "invoice_line_ids": [(0, 0, {
-                "product_id": product.id,
-                "name": label,
-                "quantity": 1,
-                "price_unit": amount,
-            })],
-        })
-        invoice.action_post()
-
-        receivable = invoice.line_ids.filtered(lambda l: l.account_id.account_type == "asset_receivable")
-        balance = sum(receivable.mapped("balance"))
-        amount_currency = sum(receivable.mapped("amount_currency"))
-        line_currency = receivable[:1].currency_id.id
-        receipt = Move.create({
+        receivable = docs.line_ids.filtered(lambda l: l.account_id.account_type == "asset_receivable")
+        customer_account = receivable[:1].account_id
+        balance = sign * currency._convert(amount, company.currency_id, company, date)
+        entry = self.env["account.move"].sudo().with_company(company).create({
             "move_type": "entry",
             "journal_id": journal.id,
             "date": date,
-            "ref": f"{label} - cash received by {employee.name}",
+            "ref": entry_ref,
             "line_ids": [
                 (0, 0, {
-                    "name": f"{label} - cash held by {employee.name}",
+                    "name": f"{docs[:1].ref} - cash held by {employee.name}",
                     "account_id": employee_account.id,
                     "partner_id": employee.id,
-                    "debit": balance, "credit": 0.0,
-                    "currency_id": line_currency, "amount_currency": amount_currency,
+                    "debit": max(balance, 0.0), "credit": max(-balance, 0.0),
+                    "currency_id": currency.id, "amount_currency": sign * amount,
                 }),
                 (0, 0, {
-                    "name": f"{label} - paid in cash",
-                    "account_id": receivable[:1].account_id.id,
+                    "name": f"{docs[:1].ref} - settled in cash",
+                    "account_id": customer_account.id,
                     "partner_id": customer.id,
-                    "debit": 0.0, "credit": balance,
-                    "currency_id": line_currency, "amount_currency": -amount_currency,
+                    "debit": max(-balance, 0.0), "credit": max(balance, 0.0),
+                    "currency_id": currency.id, "amount_currency": -sign * amount,
                 }),
             ],
         })
-        receipt.action_post()
-        (receivable + receipt.line_ids.filtered(
-            lambda l: l.account_id == receivable[:1].account_id and l.balance < 0)).reconcile()
-        return receipt
+        entry.action_post()
+        (receivable.filtered(lambda l: not l.reconciled) + entry.line_ids.filtered(
+            lambda l: l.account_id == customer_account and l.balance * balance < 0)).reconcile()
+        return entry
 
-    def _create_expense_bill(self, driver, amount, company_id, accounting_date=None):
+    @api.model
+    def _book_airport_cash_receipt(self, ride_ref, employee, amount, currency, date, company):
+        """An airport employee received an airport ride's fare in cash (Laravel debits his wallet
+        with note "طلب رحلة من المطار#<ride>"): pays the ride's invoice, Dr employee wallet /
+        Cr rider wallet. The invoice normally exists already (created by payRide, see
+        action_pay_ride); if the withdraw arrives first (airport -> Damascus, paid on the spot,
+        ride not in Odoo yet) the invoice is created here, customer = the ride's rider if known,
+        else the paying account itself, and payRide then skips it.
+        Returns the settlement entry, or None if this ride's cash receipt was already booked.
+        """
+        label = f"Airport ride {ride_ref}"
+        if self.env["account.move"].sudo().search_count(
+                [("ref", "=like", f"{label} - cash received by %"), ("state", "=", "posted")]):
+            return None
+        docs = self._airport_ride_docs(label)
+        if not docs.filtered(lambda m: m.ref == label and m.move_type == "out_invoice"):
+            ride = self.sudo().search([("ride_id", "=", ride_ref)], limit=1)
+            docs |= self._airport_doc("out_invoice", ride.rider_id or employee, amount, currency, date,
+                                      ride.company_id or company, label)
+        return self._airport_settle(docs, employee, amount, currency, date,
+                                    f"{label} - cash received by {employee.name}")
+
+    def _ensure_airport_invoice(self, fare_amount, currency, date, company):
+        """Completed airport cash ride: invoice the fare to the rider (posted, unpaid until the
+        airport employee receives the cash). No-op if already invoiced, e.g. by an earlier payRide
+        or by a cash receipt that reached Odoo first."""
+        self.ensure_one()
+        label = f"Airport ride {self.ride_id}"
+        if fare_amount and not self._airport_ride_docs(label):
+            self._airport_doc("out_invoice", self.rider_id, fare_amount, currency, date, company, label)
+
+    def _apply_airport_update(self, fare_amount=None, expense_amount=None, date=None, currency_id=None):
+        """Laravel corrected a completed airport ride from the dashboard ("edit price"), or cancelled
+        it (fare 0, expense 0). Only the DIFFERENCE with what Odoo already booked is posted, so
+        sending the same figures twice books nothing.
+        - fare, already invoiced: extra invoice / credit note "Airport ride <id> - adjustment"; if the
+          cash was already received it is settled against the employee who holds it, otherwise it
+          stays open and the receipt pays the net. Not invoiced yet: only stored.
+        - captain fee of an external driver already booked: extra bill / vendor refund to the
+          driver plus the matching driver wallet line. Not booked yet: only stored.
+        """
+        self.ensure_one()
+        Move = self.env["account.move"].sudo()
+        date = fields.Date.to_date(date) or fields.Date.context_today(self)
+        label = f"Airport ride {self.ride_id}"
+        adj_ref = f"{label} - adjustment"
+        result = {}
+
+        if fare_amount is not None:
+            docs = self._airport_ride_docs(label)
+            original = docs.filtered(lambda m: m.ref == label and m.move_type == "out_invoice")[:1]
+            if original:
+                if currency_id and int(currency_id) != original.currency_id.id:
+                    raise UserError(_("Ride %s was invoiced in %s; send fare_amount in that currency.")
+                                    % (self.ride_id, original.currency_id.name))
+                booked = sum(m.amount_untaxed if m.move_type == "out_invoice" else -m.amount_untaxed for m in docs)
+                diff = original.currency_id.round(fare_amount - booked)
+                receipt = Move.search([("ref", "=like", f"{label} - cash received by %"),
+                                       ("state", "=", "posted")], limit=1)
+                if diff:
+                    adj = self._airport_doc("out_invoice" if diff > 0 else "out_refund", original.partner_id,
+                                            abs(diff), original.currency_id, date, original.company_id, adj_ref)
+                    if receipt:  # cash already with the employee: he holds more / gives back the difference
+                        employee = receipt.line_ids.filtered(lambda l: l.balance > 0)[:1].partner_id
+                        self._airport_settle(adj, employee, abs(diff), original.currency_id, date,
+                                             f"{adj_ref} settled with {employee.name}", sign=1 if diff > 0 else -1)
+                result["fare"] = {"invoiced": True, "received": bool(receipt), "before": booked,
+                                  "after": fare_amount, "difference": diff}
+            else:
+                result["fare"] = {"invoiced": False, "received": False, "after": fare_amount}
+            self.sudo().write({"fare_amount": fare_amount})
+
+        if expense_amount is not None:
+            if self.driver_type == "external" and self.has_wallet_entries:
+                bills = Move.search([("ref", "=like", f"Ride {self.ride_id} expense amount %"),
+                                     ("partner_id", "=", self.driver_id.id), ("state", "=", "posted"),
+                                     ("move_type", "in", ("in_invoice", "in_refund"))])
+                booked = sum(m.amount_untaxed if m.move_type == "in_invoice" else -m.amount_untaxed for m in bills)
+                diff = self.company_id.currency_id.round(expense_amount - booked)
+                if diff:
+                    bill = self._create_expense_bill(
+                        self.driver_id, abs(diff), self.company_id.id, accounting_date=date,
+                        move_type="in_invoice" if diff > 0 else "in_refund")
+                    card = self._get_wallet_card(self.driver_id)
+                    if not card:
+                        raise UserError(_("Wallet not found for driver."))
+                    self.env["loyalty.history"].sudo().create({
+                        "card_id": card.id,
+                        "description": f"Ride expense adjustment {self.ride_id} (external driver)",
+                        "issued": max(diff, 0.0),
+                        "used": max(-diff, 0.0),
+                        "status": "posted",
+                        "order_model": "account.move",
+                        "order_id": bill.id,
+                        "transaction_date": fields.Datetime.now(),
+                    })
+                    card.sudo().write({"points": card.caram_get_posted_balance()})
+                result["expense"] = {"booked": True, "before": booked, "after": expense_amount, "difference": diff}
+            else:
+                result["expense"] = {"booked": False, "after": expense_amount}
+            self.sudo().write({"expense_amount": expense_amount})
+        return result
+
+    def _create_expense_bill(self, driver, amount, company_id, accounting_date=None, move_type="in_invoice"):
         self.ensure_one()
         amount = float(amount or 0.0)
         product = self._get_config_product("expense", company_id)
@@ -196,7 +294,7 @@ class CaramRide(models.Model):
         move_date = accounting_date or fields.Date.context_today(self)
 
         move_vals = {
-            "move_type": "in_invoice",
+            "move_type": move_type,
             "company_id": company_id,
             "journal_id": journal.id,
             "invoice_date": move_date,
@@ -427,11 +525,11 @@ class CaramRide(models.Model):
         # Add fine to rider and driver if exist  
         if (is_airport_trip and payment_mode == "cash_only" and not commission_amount
                 and not driver_penalty_amount and not rider_penalty_amount):
-            # Airport cash ride: the fare is invoiced to the rider when the airport employee
-            # receives it (/api/wallet_withdraw -> _book_airport_cash_receipt). Nothing to withdraw
-            # from the driver here, so no zero-amount commission invoice; an external driver's
-            # fee is still booked below.
-            pass
+            # Airport cash ride: invoice the fare to the rider now; it is paid when the airport
+            # employee receives the cash (/api/wallet_withdraw -> _book_airport_cash_receipt), which
+            # may have happened first and created the invoice already. Nothing to withdraw from the
+            # driver, so no zero-amount commission invoice; an external driver's fee is booked below.
+            self._ensure_airport_invoice(fare_amount, currency, accounting_date, company)
 
         elif payment_mode == "cash_only":
             driver_card.caram_withdraw(

@@ -2219,6 +2219,12 @@ class ContactRegistrationController(http.Controller):
                     }
                 )
 
+            # Completed airport cash ride: invoice the rider now, even when the driver's entries
+            # (create_entries) come later with the cash receipt. Idempotent.
+            if ride.is_airport_trip and ride.payment_mode == "cash_only":
+                ride.with_company(company_id)._ensure_airport_invoice(
+                    ride.fare_amount, currency, accounting_date, company)
+
             # -------------------- Decide whether entries should be (re)created --------------------
             
 
@@ -2326,6 +2332,57 @@ class ContactRegistrationController(http.Controller):
             _logger.error(traceback.format_exc())
             return request.make_json_response({"error": f"Failed to pay ride: {str(e)}"}, status=500)
         
+    @http.route("/api/ride/update", type="http", auth="none", methods=["POST"], csrf=False)
+    def update_ride(self, **kw):
+        """Airport ride corrected from the Laravel dashboard (edit price) or cancelled.
+
+        Body: {"ride_id": 29586, "fare_amount": 4000, "expense_amount": 2500,
+               "currency_id": 137 (optional, checked against the ride invoice), "date": "YYYY-MM-DD"}
+        fare_amount / expense_amount are the NEW totals (omit one to leave it untouched; 0 and 0 =
+        cancellation). Odoo books only the difference with what it already holds.
+        """
+        try:
+            payload = json.loads(request.httprequest.data.decode("utf-8"))
+            user = self._authenticate()
+            ride_ref = payload.get("ride_id")
+            if not ride_ref:
+                return request.make_json_response({"error": "ride_id is required"}, status=400)
+            amounts = {}
+            for key in ("fare_amount", "expense_amount"):
+                if payload.get(key) is None:
+                    continue
+                try:
+                    amounts[key] = float(payload[key])
+                except (TypeError, ValueError):
+                    return request.make_json_response({"error": f"{key} must be a number"}, status=400)
+                if amounts[key] < 0:
+                    return request.make_json_response({"error": f"{key} must be >= 0"}, status=400)
+            if not amounts:
+                return request.make_json_response({"error": "fare_amount or expense_amount is required"}, status=400)
+
+            env = self._get_env(user)
+            ride = env["caram.ride"].sudo().search([("ride_id", "=", str(ride_ref))], limit=1)
+            if not ride:
+                return request.make_json_response({"error": "Ride not found"}, status=404)
+            if not ride.is_airport_trip:
+                return request.make_json_response({"error": "Only airport rides can be updated here"}, status=400)
+
+            result = ride.with_company(ride.company_id)._apply_airport_update(
+                fare_amount=amounts.get("fare_amount"),
+                expense_amount=amounts.get("expense_amount"),
+                date=payload.get("date"),
+                currency_id=payload.get("currency_id"),
+            )
+            return request.make_json_response({"status": "success", "ride_id": ride.ride_id, **result}, status=200)
+
+        except UserError as e:
+            return request.make_json_response({"error": str(e)}, status=400)
+        except Exception as e:
+            import traceback
+            _logger.error(traceback.format_exc())
+            return request.make_json_response({"error": f"Failed to update ride: {str(e)}"}, status=500)
+
+
     @http.route("/api/update_currency_rate", type="http", auth="none", methods=["POST"], csrf=False)
     def update_currency_rate(self, **kw):
 

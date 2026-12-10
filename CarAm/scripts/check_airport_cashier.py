@@ -7,6 +7,8 @@
 # Replays both Laravel orders:
 #   A. Damascus -> airport ("receive payment"): payRide first, then the employee wallet withdraw.
 #   B. airport -> Damascus (paid on the spot):   employee wallet withdraw first, then payRide.
+# then the dashboard corrections sent to /api/ride/update (price down/up, captain fee, repeat,
+# not-yet-received ride, cancellation).
 # Uses the real "airport_ride" product mapping when configured, otherwise a temporary one.
 COMPANY_ID = 3
 FARE, EXPENSE = 4800.0, 2900.0
@@ -41,7 +43,7 @@ def pay_ride(ref, customer):
         expense_amount=EXPENSE, company_id=COMPANY_ID, currency_id=cur.id,
     )
     new = Move.search([("id", ">", before)])
-    assert not new.filtered(lambda m: m.move_type == "out_invoice"), "no zero commission invoice to the driver"
+    assert not new.filtered(lambda m: m.move_type == "out_invoice" and m.partner_id == driver), "no driver commission invoice"
     bill = new.filtered(lambda m: m.move_type == "in_invoice" and m.partner_id == driver)
     assert len(bill) == 1 and cur.compare_amounts(bill.amount_total, EXPENSE) == 0, bill
     return ride
@@ -60,6 +62,9 @@ def check_receipt(ref, receipt, customer):
 
 # A. receive-payment button: ride already in Odoo, customer = the ride's rider
 ride_a = pay_ride("TMP-AIRPORT-A", rider)
+open_inv = Move.search([("move_type", "=", "out_invoice"), ("ref", "=", "Airport ride TMP-AIRPORT-A")])
+assert len(open_inv) == 1 and open_inv.payment_state == "not_paid", "invoiced at payRide, unpaid until receipt"
+assert not Move.search_count([("ref", "=like", "Airport ride TMP-AIRPORT-A - cash received by %")]), "no wallet entry yet"
 receipt_a = Ride._book_airport_cash_receipt("TMP-AIRPORT-A", employee, FARE, cur, None, company)
 inv_a = check_receipt("TMP-AIRPORT-A", receipt_a, rider)
 assert ride_a.sale_invoice_id == inv_a
@@ -70,5 +75,80 @@ receipt_b = Ride._book_airport_cash_receipt("TMP-AIRPORT-B", employee, FARE, cur
 inv_b = check_receipt("TMP-AIRPORT-B", receipt_b, employee)
 ride_b = pay_ride("TMP-AIRPORT-B", employee)
 assert ride_b.sale_invoice_id == inv_b
+assert Move.search_count([("move_type", "=", "out_invoice"), ("ref", "=", "Airport ride TMP-AIRPORT-B")]) == 1
 
-print("AIRPORT CASHIER CHECK PASSED:", inv_a.name, inv_b.name, "| rolled back, nothing saved")
+
+
+def net(moves, positive):
+    return sum(m.amount_untaxed if m.move_type == positive else -m.amount_untaxed for m in moves)
+
+
+def fare_booked(ref):
+    return net(Move.search([("ref", "in", [f"Airport ride {ref}", f"Airport ride {ref} - adjustment"]),
+                            ("state", "=", "posted"), ("move_type", "in", ("out_invoice", "out_refund"))]),
+               "out_invoice")
+
+
+def fee_booked(ref):
+    return net(Move.search([("ref", "=like", f"Ride {ref} expense amount %"), ("state", "=", "posted"),
+                            ("move_type", "in", ("in_invoice", "in_refund"))]), "in_invoice")
+
+
+def employee_holds():
+    lines = env["account.move.line"].search([
+        ("partner_id", "=", employee.id), ("parent_state", "=", "posted"),
+        ("account_id", "=", employee.with_company(company).property_account_receivable_id.id),
+        ("move_id.move_type", "=", "entry")])
+    return sum(lines.filtered(lambda l: l.name and "cash held by" in l.name).mapped("balance"))
+
+
+held_before = employee_holds()
+# C. dashboard: price 4800 -> 4000 (credit note 800, back to the employee wallet), fee 2900 -> 2500
+res = ride_a._apply_airport_update(fare_amount=4000, expense_amount=2500)
+assert res["fare"]["difference"] == -800 and res["expense"]["difference"] == -400, res
+assert cur.compare_amounts(fare_booked("TMP-AIRPORT-A"), 4000) == 0
+assert cur.compare_amounts(fee_booked("TMP-AIRPORT-A"), 2500) == 0
+assert cur.compare_amounts(employee_holds() - held_before, -800) == 0, employee_holds() - held_before
+adj = Move.search([("ref", "=", "Airport ride TMP-AIRPORT-A - adjustment")])
+assert adj.move_type == "out_refund" and adj.partner_id == rider and adj.payment_state in ("paid", "in_payment"), adj
+
+# D. same figures again -> nothing new
+count = Move.search_count([])
+res = ride_a._apply_airport_update(fare_amount=4000, expense_amount=2500)
+assert res["fare"]["difference"] == 0 and res["expense"]["difference"] == 0 and Move.search_count([]) == count
+
+# E. price up 4000 -> 5000 (extra invoice 1000 taken from the employee)
+ride_a._apply_airport_update(fare_amount=5000)
+assert cur.compare_amounts(fare_booked("TMP-AIRPORT-A"), 5000) == 0
+assert cur.compare_amounts(employee_holds() - held_before, 200) == 0
+
+# F. ride not received yet: figures are only stored
+ride_f = Ride.create({
+    "ride_id": "TMP-AIRPORT-F", "company_id": COMPANY_ID, "rider_id": rider.id, "driver_id": driver.id,
+    "fare_amount": FARE, "expense_amount": EXPENSE, "driver_type": "external", "is_airport_trip": True,
+    "payment_mode": "cash_only",
+})
+count = Move.search_count([])
+res = ride_f._apply_airport_update(fare_amount=3000, expense_amount=2000)
+assert not res["fare"]["received"] and not res["expense"]["booked"] and Move.search_count([]) == count
+assert ride_f.fare_amount == 3000 and ride_f.expense_amount == 2000
+
+# H. price edited after payRide but before the cash receipt: credit note stays open, receipt pays the net
+ride_h = pay_ride("TMP-AIRPORT-H", rider)
+held_h = employee_holds()
+res = ride_h._apply_airport_update(fare_amount=4000)
+assert res["fare"]["invoiced"] and not res["fare"]["received"] and res["fare"]["difference"] == -800, res
+assert cur.compare_amounts(employee_holds(), held_h) == 0, "no wallet entry before receipt"
+Ride._book_airport_cash_receipt("TMP-AIRPORT-H", employee, 4000, cur, None, company)
+docs_h = Move.search([("ref", "in", ["Airport ride TMP-AIRPORT-H", "Airport ride TMP-AIRPORT-H - adjustment"])])
+assert all(d.payment_state in ("paid", "in_payment", "reversed") for d in docs_h), docs_h.mapped("payment_state")
+assert cur.compare_amounts(employee_holds() - held_h, 4000) == 0
+
+# G. cancellation: everything back to zero, the employee holds nothing for ride A anymore
+held_g = employee_holds()
+ride_a._apply_airport_update(fare_amount=0, expense_amount=0)
+assert cur.compare_amounts(fare_booked("TMP-AIRPORT-A"), 0) == 0
+assert cur.compare_amounts(fee_booked("TMP-AIRPORT-A"), 0) == 0
+assert cur.compare_amounts(employee_holds() - held_g, -5000) == 0, employee_holds() - held_g  # A held 5000 after E
+
+print("AIRPORT CASHIER CHECK PASSED:", inv_a.name, inv_b.name, "+ updates | rolled back, nothing saved")
