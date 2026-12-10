@@ -59,6 +59,7 @@
                                 <group>
                                    
                                     <field name="is_airport_trip" widget="boolean"/>
+                                    <field name="sale_invoice_id" invisible="not sale_invoice_id"/>
                                     <field name="note_from_api"/>
                                     <field name="api_payload"/>
                                     <field name="driver_type"/>

@@ -1,4 +1,4 @@
-from odoo import fields, models, _
+from odoo import api, fields, models, _
 from odoo.exceptions import UserError
 import logging
 _logger = logging.getLogger(__name__)
@@ -23,6 +23,7 @@ class CaramCompensationProductConfig(models.Model):
             ("expense", "Expense"),
             ("fine", "Fine"),
             ("commission", "Commission"),
+            ("airport_ride", "Airport Ride"),
         ],
         required=True,
     )
@@ -76,29 +77,105 @@ class CaramRide(models.Model):
     coupon_value = fields.Monetary(default=0.0, readonly=True)
     coupon_description = fields.Text(readonly=True)
     coupon_credit_note_id = fields.Many2one("account.move", readonly=True)
+    sale_invoice_id = fields.Many2one("account.move", string="Sale Invoice", compute="_compute_sale_invoice_id")
 
-    def _create_expense_bill(self, driver, amount, company_id, accounting_date=None):
-        self.ensure_one()
-        amount = float(amount or 0.0)
-        comp_type = "expense"
+    def _compute_sale_invoice_id(self):
+        for ride in self:
+            ride.sale_invoice_id = self.env["account.move"].sudo().search(
+                [("move_type", "=", "out_invoice"), ("ref", "=", f"Airport ride {ride.ride_id}")], limit=1)
 
-        config = self.env["caram.compensation.product.config"].sudo().search(
-            [("company_id", "=", company_id), ("type", "=", comp_type)],
-            limit=1,
-        )
-        # إذا مالقيتش، دور على إعداد الأب (الشركة الأم)
-        if not config:
-            config = self.env["caram.compensation.product.config"].sudo().search(
-                [("company_id", "parent_of", company_id), ("type", "=", comp_type)],
-                limit=1,
-            )
-
+    def _get_config_product(self, comp_type, company_id):
+        """Product mapped to `comp_type` for the company, falling back to a parent company."""
+        Config = self.env["caram.compensation.product.config"].sudo()
+        config = Config.search([("company_id", "=", company_id), ("type", "=", comp_type)], limit=1) \
+            or Config.search([("company_id", "parent_of", company_id), ("type", "=", comp_type)], limit=1)
         if not config or not config.product_id:
             raise UserError(_(
                 "Compensation product not configured for type '%s' on company id '%s'."
             ) % (comp_type, company_id))
+        return config.product_id.with_company(company_id)
 
-        product = config.product_id.with_company(company_id)
+    @api.model
+    def _book_airport_cash_receipt(self, ride_ref, employee, amount, currency, date, company):
+        """An airport employee received an airport ride's fare in cash (Laravel debits his wallet
+        with note "طلب رحلة من المطار#<ride>"). Works whichever request reaches Odoo first:
+        - Damascus -> airport ("receive payment" button): the ride already exists, customer = its rider;
+        - airport -> Damascus (paid on the spot): the withdraw arrives before payRide, so there is no
+          ride yet and the customer is the paying account itself (the employee / company account,
+          which is also the rider Laravel later sends for that ride).
+        Books: customer invoice "Airport ride <ride>" (product type "airport_ride") and
+        Dr employee wallet (receivable, partner = employee) / Cr customer receivable, reconciled.
+        Returns the receipt entry, or None if this ride's fare was already invoiced.
+        """
+        label = f"Airport ride {ride_ref}"
+        Move = self.env["account.move"].sudo()
+        if Move.search_count([("move_type", "=", "out_invoice"), ("ref", "=", label), ("state", "!=", "cancel")]):
+            return None
+        ride = self.sudo().search([("ride_id", "=", ride_ref)], limit=1)
+        company = ride.company_id or company
+        customer = ride.rider_id or employee
+        Move = Move.with_company(company)
+
+        employee_account = employee.with_company(company).property_account_receivable_id
+        if not employee_account:
+            raise UserError(_("Employee %s has no receivable (wallet) account.") % employee.name)
+        journal = company.caram_clearing_journal_id or self.env["account.journal"].sudo().search(
+            [("type", "=", "general"), ("company_id", "=", company.id)], limit=1)
+        if not journal:
+            raise UserError(_("No general journal for company %s.") % company.name)
+        date = fields.Date.to_date(date) or fields.Date.context_today(self)
+        product = self._get_config_product("airport_ride", company.id)
+
+        invoice = Move.create({
+            "move_type": "out_invoice",
+            "partner_id": customer.id,
+            "invoice_date": date,
+            "currency_id": currency.id,
+            "ref": label,
+            "invoice_line_ids": [(0, 0, {
+                "product_id": product.id,
+                "name": label,
+                "quantity": 1,
+                "price_unit": amount,
+            })],
+        })
+        invoice.action_post()
+
+        receivable = invoice.line_ids.filtered(lambda l: l.account_id.account_type == "asset_receivable")
+        balance = sum(receivable.mapped("balance"))
+        amount_currency = sum(receivable.mapped("amount_currency"))
+        line_currency = receivable[:1].currency_id.id
+        receipt = Move.create({
+            "move_type": "entry",
+            "journal_id": journal.id,
+            "date": date,
+            "ref": f"{label} - cash received by {employee.name}",
+            "line_ids": [
+                (0, 0, {
+                    "name": f"{label} - cash held by {employee.name}",
+                    "account_id": employee_account.id,
+                    "partner_id": employee.id,
+                    "debit": balance, "credit": 0.0,
+                    "currency_id": line_currency, "amount_currency": amount_currency,
+                }),
+                (0, 0, {
+                    "name": f"{label} - paid in cash",
+                    "account_id": receivable[:1].account_id.id,
+                    "partner_id": customer.id,
+                    "debit": 0.0, "credit": balance,
+                    "currency_id": line_currency, "amount_currency": -amount_currency,
+                }),
+            ],
+        })
+        receipt.action_post()
+        (receivable + receipt.line_ids.filtered(
+            lambda l: l.account_id == receivable[:1].account_id and l.balance < 0)).reconcile()
+        return receipt
+
+    def _create_expense_bill(self, driver, amount, company_id, accounting_date=None):
+        self.ensure_one()
+        amount = float(amount or 0.0)
+        product = self._get_config_product("expense", company_id)
 
         expense_account = (
             product.property_account_expense_id
@@ -348,7 +425,15 @@ class CaramRide(models.Model):
             raise UserError(_("Wallet not found for driver."))
 
         # Add fine to rider and driver if exist  
-        if payment_mode == "cash_only":
+        if (is_airport_trip and payment_mode == "cash_only" and not commission_amount
+                and not driver_penalty_amount and not rider_penalty_amount):
+            # Airport cash ride: the fare is invoiced to the rider when the airport employee
+            # receives it (/api/wallet_withdraw -> _book_airport_cash_receipt). Nothing to withdraw
+            # from the driver here, so no zero-amount commission invoice; an external driver's
+            # fee is still booked below.
+            pass
+
+        elif payment_mode == "cash_only":
             driver_card.caram_withdraw(
                 commission_amount + driver_penalty_amount,
                 commission_amount,

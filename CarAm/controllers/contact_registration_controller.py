@@ -3,6 +3,7 @@ from odoo import fields, http, _
 from odoo.http import request
 from odoo.exceptions import UserError
 import json
+import re
 import logging
 _logger = logging.getLogger(__name__)
 
@@ -1282,38 +1283,55 @@ class ContactRegistrationController(http.Controller):
             # if net_amount_company_currency > total_balance:
             #     return request.make_json_response({"error": "Insufficient wallet balance"}, status=409)
             
-            # -------------------- Create Journal Entry --------------------
-            contact_type = partner.contact_type
-            bank_account, liability_account, error_response = self._get_wallet_accounts(env, 1, contact_type, coupon_value=0)
-            if error_response:
-                return error_response
-
+            # -------------------- Airport employee received a ride fare in cash --------------------
+            # Laravel debits the airport employee's wallet with the note "طلب رحلة من المطار#<ride id>"
+            # (on the spot for airport -> Damascus, on "receive payment" for Damascus -> airport):
+            # book it against the ride's customer instead of a cash journal.
+            # ponytail: matched on that fixed Laravel note; send an explicit ride_id if it ever changes.
+            airport_match = re.fullmatch(r"طلب رحلة من المطار#(\d+)", note.strip())
             move = None
-            if bank_account and liability_account:
-                ref = note
-                should_post = (transaction_type == "direct")
-                state = 'posted' if should_post else 'draft'
-                payment_method_type = payment_method_type
-                image_url = ''
+            if airport_match:
+                state = "posted"
+                move = env["caram.ride"]._book_airport_cash_receipt(
+                    airport_match.group(1), partner, amount, currency, doc_date, company)
+                if not move:
+                    return request.make_json_response({
+                        "status": "Error",
+                        "message": "Ride fare already received, ignoring duplicate",
+                        "data": {"ride_id": airport_match.group(1)},
+                    }, status=400)
+            else:
+                # -------------------- Create Journal Entry --------------------
+                contact_type = partner.contact_type
+                bank_account, liability_account, error_response = self._get_wallet_accounts(env, 1, contact_type, coupon_value=0)
+                if error_response:
+                    return error_response
+
+                if bank_account and liability_account:
+                    ref = note
+                    should_post = (transaction_type == "direct")
+                    state = 'posted' if should_post else 'draft'
+                    payment_method_type = payment_method_type
+                    image_url = ''
               
-                move, error = wallet._create_payment(
-                    partner,
-                    -amount,
-                    payment_method_type,
-                    ref,
-                    should_post=should_post,
-                    transaction_id=transaction_id,
-                    image_url=image_url,
-                    bank=bank,
-                    account_number=account_number,
-                    accounting_date=accounting_date,
-                    note_from_api=note_from_api,
-                    api_payload=api_payload,
-                    company_id=company_id,
-                    currency_id=currency.id,
-                )
-                if error:
-                    return request.make_json_response({"error": str(error)}, status=500)
+                    move, error = wallet._create_payment(
+                        partner,
+                        -amount,
+                        payment_method_type,
+                        ref,
+                        should_post=should_post,
+                        transaction_id=transaction_id,
+                        image_url=image_url,
+                        bank=bank,
+                        account_number=account_number,
+                        accounting_date=accounting_date,
+                        note_from_api=note_from_api,
+                        api_payload=api_payload,
+                        company_id=company_id,
+                        currency_id=currency.id,
+                    )
+                    if error:
+                        return request.make_json_response({"error": str(error)}, status=500)
             
             transaction_vals = {
                 "card_id": wallet.id,
@@ -1325,7 +1343,7 @@ class ContactRegistrationController(http.Controller):
             # Link to journal entry if created, otherwise link to partner
             if move:
                 transaction_vals.update({
-                    "order_model": "account.payment",
+                    "order_model": move._name,
                     "order_id": move.id,
                 })
             else:
