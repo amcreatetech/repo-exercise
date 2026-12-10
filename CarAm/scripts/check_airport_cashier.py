@@ -112,7 +112,7 @@ assert cur.compare_amounts(fare_booked("TMP-AIRPORT-A"), 4000) == 0
 assert cur.compare_amounts(fee_booked("TMP-AIRPORT-A"), 2500) == 0
 assert cur.compare_amounts(employee_holds() - held_before, -800) == 0, employee_holds() - held_before
 adj = Move.search([("ref", "=", "Airport ride TMP-AIRPORT-A - adjustment")])
-assert adj.move_type == "out_refund" and adj.partner_id == rider and adj.payment_state in ("paid", "in_payment"), adj
+assert adj.move_type == "out_refund" and adj.partner_id == rider and adj.currency_id.is_zero(adj.amount_residual), (adj.payment_state, adj.amount_residual)
 
 # D. same figures again -> nothing new
 count = Move.search_count([])
