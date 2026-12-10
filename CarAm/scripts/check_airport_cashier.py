@@ -112,6 +112,7 @@ assert cur.compare_amounts(fare_booked("TMP-AIRPORT-A"), 4000) == 0
 assert cur.compare_amounts(fee_booked("TMP-AIRPORT-A"), 2500) == 0
 assert cur.compare_amounts(employee_holds() - held_before, -800) == 0, employee_holds() - held_before
 adj = Move.search([("ref", "=", "Airport ride TMP-AIRPORT-A - adjustment")])
+assert adj.reversed_entry_id == inv_a, "credit note linked to the original invoice"
 assert adj.move_type == "out_refund" and adj.partner_id == rider and adj.currency_id.is_zero(adj.amount_residual), (adj.payment_state, adj.amount_residual)
 
 # D. same figures again -> nothing new
@@ -145,6 +146,32 @@ Ride._book_airport_cash_receipt("TMP-AIRPORT-H", employee, 4000, cur, None, comp
 docs_h = Move.search([("ref", "in", ["Airport ride TMP-AIRPORT-H", "Airport ride TMP-AIRPORT-H - adjustment"])])
 assert all(d.payment_state in ("paid", "in_payment", "reversed") for d in docs_h), docs_h.mapped("payment_state")
 assert cur.compare_amounts(employee_holds() - held_h, 4000) == 0
+
+# I. Damascus -> airport as Laravel sends it now: payRide(create_entries=false) at completion bills
+#    the rider AND the external driver (posted payable); his wallet line waits for the receipt.
+ride_i = Ride.create({
+    "ride_id": "TMP-AIRPORT-I", "company_id": COMPANY_ID, "rider_id": rider.id, "driver_id": driver.id,
+    "fare_amount": FARE, "cash_paid": FARE, "expense_amount": EXPENSE,
+    "driver_type": "external", "is_airport_trip": True, "payment_mode": "cash_only",
+})
+ride_i._ensure_airport_invoice(FARE, cur, None, company)
+ride_i._ensure_airport_driver_bill(EXPENSE, None)
+bill_i = ride_i._airport_driver_bills()
+assert len(bill_i) == 1 and bill_i.state == "posted", bill_i
+History = env["loyalty.history"]
+fee_line = [("order_model", "=", "account.move"), ("order_id", "=", bill_i.id)]
+assert History.search(fee_line).mapped("status") == ["draft"], "wallet line waits for the receipt"
+ride_i._ensure_airport_driver_bill(EXPENSE, None)
+assert len(ride_i._airport_driver_bills()) == 1, "completion sent twice -> still one bill"
+ride_i.action_pay_ride(
+    fare_amount=FARE, wallet_paid=0, cash_paid=FARE, commission_amount=0, penalties=[],
+    payment_mode="cash_only", is_airport_trip=True, driver_type="external",
+    expense_amount=EXPENSE, company_id=COMPANY_ID, currency_id=cur.id,
+)
+assert len(ride_i._airport_driver_bills()) == 1, "receipt must not bill the driver again"
+assert History.search(fee_line).mapped("status") == ["posted"], "receipt posts the one wallet line"
+Ride._book_airport_cash_receipt("TMP-AIRPORT-I", employee, FARE, cur, None, company)
+assert ride_i.sale_invoice_id.payment_state in ("paid", "in_payment"), ride_i.sale_invoice_id.payment_state
 
 # G. cancellation: everything back to zero, the employee holds nothing for ride A anymore
 held_g = employee_holds()

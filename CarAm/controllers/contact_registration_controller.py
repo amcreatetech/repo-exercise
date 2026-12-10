@@ -2224,6 +2224,7 @@ class ContactRegistrationController(http.Controller):
             if ride.is_airport_trip and ride.payment_mode == "cash_only":
                 ride.with_company(company_id)._ensure_airport_invoice(
                     ride.fare_amount, currency, accounting_date, company)
+                ride.with_company(company_id)._ensure_airport_driver_bill(ride.expense_amount, accounting_date)
 
             # -------------------- Decide whether entries should be (re)created --------------------
             

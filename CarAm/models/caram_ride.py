@@ -103,10 +103,11 @@ class CaramRide(models.Model):
             ("move_type", "in", ("out_invoice", "out_refund"))])
 
     @api.model
-    def _airport_doc(self, move_type, customer, amount, currency, date, company, ref):
-        """Post an airport-ride customer invoice (`out_invoice`) or credit note (`out_refund`)."""
+    def _airport_doc(self, move_type, customer, amount, currency, date, company, ref, origin=None):
+        """Post an airport-ride customer invoice (`out_invoice`) or credit note (`out_refund`);
+        with `origin`, a debit / credit note linked to that original invoice."""
         product = self._get_config_product("airport_ride", company.id)
-        doc = self.env["account.move"].sudo().with_company(company).create({
+        vals = {
             "move_type": move_type,
             "partner_id": customer.id,
             "invoice_date": fields.Date.to_date(date) or fields.Date.context_today(self),
@@ -118,7 +119,13 @@ class CaramRide(models.Model):
                 "quantity": 1,
                 "price_unit": amount,
             })],
-        })
+        }
+        if origin:  # adjustment of an existing document: link it, the original is never edited
+            if move_type in ("out_refund", "in_refund"):
+                vals["reversed_entry_id"] = origin.id
+            elif "debit_origin_id" in self.env["account.move"]._fields:  # account_debit_note installed
+                vals["debit_origin_id"] = origin.id
+        doc = self.env["account.move"].sudo().with_company(company).create(vals)
         doc.action_post()
         return doc
 
@@ -200,6 +207,40 @@ class CaramRide(models.Model):
         if fare_amount and not self._airport_ride_docs(label):
             self._airport_doc("out_invoice", self.rider_id, fare_amount, currency, date, company, label)
 
+    def _airport_driver_bills(self):
+        """Posted fee bills / refunds of this ride's external driver."""
+        self.ensure_one()
+        return self.env["account.move"].sudo().search([
+            ("ref", "=like", f"Ride {self.ride_id} expense amount %"), ("partner_id", "=", self.driver_id.id),
+            ("state", "=", "posted"), ("move_type", "in", ("in_invoice", "in_refund"))])
+
+    def _airport_driver_wallet_lines(self, bills, status):
+        return self.env["loyalty.history"].sudo().search([
+            ("order_model", "=", "account.move"), ("order_id", "in", bills.ids), ("status", "=", status)])
+
+    def _ensure_airport_driver_bill(self, expense_amount, date):
+        """External driver's fee bill, posted together with the airport invoice at completion: the
+        captain is owed his fee (payable) whether or not the fare was collected yet. His app-wallet
+        line stays draft until the cash is received, when Laravel credits his wallet;
+        action_pay_ride (create_entries at receipt) posts it instead of billing again."""
+        self.ensure_one()
+        if self.driver_type != "external" or not expense_amount or self._airport_driver_bills():
+            return
+        bill = self._create_expense_bill(self.driver_id, expense_amount, self.company_id.id, accounting_date=date)
+        card = self._get_wallet_card(self.driver_id)
+        if not card:
+            raise UserError(_("Wallet not found for driver."))
+        self.env["loyalty.history"].sudo().create({
+            "card_id": card.id,
+            "description": f"Ride expense amount {self.ride_id} (external driver)",
+            "issued": float(expense_amount),
+            "used": 0.0,
+            "status": "draft",
+            "order_model": "account.move",
+            "order_id": bill.id,
+            "transaction_date": fields.Datetime.now(),
+        })
+
     def _apply_airport_update(self, fare_amount=None, expense_amount=None, date=None, currency_id=None):
         """Laravel corrected a completed airport ride from the dashboard ("edit price"), or cancelled
         it (fare 0, expense 0). Only the DIFFERENCE with what Odoo already booked is posted, so
@@ -230,7 +271,8 @@ class CaramRide(models.Model):
                                        ("state", "=", "posted")], limit=1)
                 if diff:
                     adj = self._airport_doc("out_invoice" if diff > 0 else "out_refund", original.partner_id,
-                                            abs(diff), original.currency_id, date, original.company_id, adj_ref)
+                                            abs(diff), original.currency_id, date, original.company_id, adj_ref,
+                                            origin=original)
                     if receipt:  # cash already with the employee: he holds more / gives back the difference
                         employee = receipt.line_ids.filtered(lambda l: l.balance > 0)[:1].partner_id
                         self._airport_settle(adj, employee, abs(diff), original.currency_id, date,
@@ -243,16 +285,15 @@ class CaramRide(models.Model):
 
         if expense_amount is not None:
             # booked = the external driver's fee bill exists (payRide with create_entries)
-            bills = Move.search([("ref", "=like", f"Ride {self.ride_id} expense amount %"),
-                                 ("partner_id", "=", self.driver_id.id), ("state", "=", "posted"),
-                                 ("move_type", "in", ("in_invoice", "in_refund"))])
+            bills = self._airport_driver_bills()
             if self.driver_type == "external" and bills:
                 booked = sum(m.amount_untaxed if m.move_type == "in_invoice" else -m.amount_untaxed for m in bills)
                 diff = self.company_id.currency_id.round(expense_amount - booked)
                 if diff:
                     bill = self._create_expense_bill(
                         self.driver_id, abs(diff), self.company_id.id, accounting_date=date,
-                        move_type="in_invoice" if diff > 0 else "in_refund")
+                        move_type="in_invoice" if diff > 0 else "in_refund",
+                        origin=bills.filtered(lambda m: m.move_type == "in_invoice").sorted("id")[:1])
                     card = self._get_wallet_card(self.driver_id)
                     if not card:
                         raise UserError(_("Wallet not found for driver."))
@@ -261,7 +302,8 @@ class CaramRide(models.Model):
                         "description": f"Ride expense adjustment {self.ride_id} (external driver)",
                         "issued": max(diff, 0.0),
                         "used": max(-diff, 0.0),
-                        "status": "posted",
+                        # fare not received yet -> wallet line waits like the original fee line
+                        "status": "draft" if self._airport_driver_wallet_lines(bills, "draft") else "posted",
                         "order_model": "account.move",
                         "order_id": bill.id,
                         "transaction_date": fields.Datetime.now(),
@@ -273,7 +315,7 @@ class CaramRide(models.Model):
             self.sudo().write({"expense_amount": expense_amount})
         return result
 
-    def _create_expense_bill(self, driver, amount, company_id, accounting_date=None, move_type="in_invoice"):
+    def _create_expense_bill(self, driver, amount, company_id, accounting_date=None, move_type="in_invoice", origin=None):
         self.ensure_one()
         amount = float(amount or 0.0)
         product = self._get_config_product("expense", company_id)
@@ -314,6 +356,11 @@ class CaramRide(models.Model):
             ],
         }
 
+        if origin:  # adjustment of an existing document: link it, the original is never edited
+            if move_type in ("out_refund", "in_refund"):
+                move_vals["reversed_entry_id"] = origin.id
+            elif "debit_origin_id" in self.env["account.move"]._fields:  # account_debit_note installed
+                move_vals["debit_origin_id"] = origin.id
         bill = self.env["account.move"].sudo().with_company(company_id).create(move_vals)
         bill.action_post()
         return bill
@@ -791,7 +838,11 @@ class CaramRide(models.Model):
         else:
             raise UserError(_("Invalid payment_mode"))
 
-        if driver_type == 'external':
+        airport_bills = self._airport_driver_bills() if (is_airport_trip and driver_type == 'external') else None
+        if airport_bills:
+            # fee billed at completion (_ensure_airport_driver_bill); cash received now -> wallet line
+            self._airport_driver_wallet_lines(airport_bills, "draft").write({"status": "posted"})
+        elif driver_type == 'external':
             journal_entry = self._create_expense_bill(
                 self.driver_id,
                 float(expense_amount or 0.0),
