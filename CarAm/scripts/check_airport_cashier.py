@@ -27,6 +27,8 @@ rider = cards.search([("partner_id.contact_type", "=", "rider")], limit=1).partn
 driver = cards.search([("partner_id.contact_type", "=", "driver")], limit=1).partner_id
 assert rider and driver, "need a rider and a driver that have wallets"
 employee = env["res.partner"].create({"name": "TMP Airport Employee"})
+rider_card = cards.search([("partner_id", "=", rider.id)], limit=1)
+cards.create({"program_id": rider_card.program_id.id, "partner_id": employee.id, "points": 0})  # real employees have a wallet
 
 
 def pay_ride(ref, customer):
