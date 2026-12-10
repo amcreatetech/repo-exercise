@@ -242,10 +242,11 @@ class CaramRide(models.Model):
             self.sudo().write({"fare_amount": fare_amount})
 
         if expense_amount is not None:
-            if self.driver_type == "external" and self.has_wallet_entries:
-                bills = Move.search([("ref", "=like", f"Ride {self.ride_id} expense amount %"),
-                                     ("partner_id", "=", self.driver_id.id), ("state", "=", "posted"),
-                                     ("move_type", "in", ("in_invoice", "in_refund"))])
+            # booked = the external driver's fee bill exists (payRide with create_entries)
+            bills = Move.search([("ref", "=like", f"Ride {self.ride_id} expense amount %"),
+                                 ("partner_id", "=", self.driver_id.id), ("state", "=", "posted"),
+                                 ("move_type", "in", ("in_invoice", "in_refund"))])
+            if self.driver_type == "external" and bills:
                 booked = sum(m.amount_untaxed if m.move_type == "in_invoice" else -m.amount_untaxed for m in bills)
                 diff = self.company_id.currency_id.round(expense_amount - booked)
                 if diff:
