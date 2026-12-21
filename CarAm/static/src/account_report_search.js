@@ -14,16 +14,18 @@ patch(AccountReportSearchBar.prototype, {
         this.search = useDebounced(() => {
             const c = this.controller;
             const text = this.searchText.el.value.trim();
-            const serverText = c.options.caram_server_search || "";
+            const serverText = c.caramServerSearch || "";  // kept on the controller across reloads
             const folded = c.lines.some((line) => String(line.id).includes("groupby_prefix_group"));
             if (text !== serverText && (folded || serverText)) {
+                c.caramServerSearch = text;
+                delete c.lines_searched;  // no stale browser-side filter over the reloaded lines
                 text ? c.updateOption("filter_search_bar", text, true) : c.deleteOption("filter_search_bar", true);
             } else {
                 clientSearch();
             }
         }, 500);
         onMounted(() => {
-            const serverText = this.controller.options.caram_server_search;
+            const serverText = this.controller.caramServerSearch;
             if (serverText && !this.searchText.el.value) {
                 this.searchText.el.value = serverText;
             }
