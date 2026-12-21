@@ -14,18 +14,21 @@ patch(AccountReportSearchBar.prototype, {
         this.search = useDebounced(() => {
             const c = this.controller;
             const text = this.searchText.el.value.trim();
-            const serverText = c.caramServerSearch || "";  // kept on the controller across reloads
+            const serverText = c.options.caram_server_search || "";  // what the displayed lines were filtered by
             const folded = c.lines.some((line) => String(line.id).includes("groupby_prefix_group"));
             if (text !== serverText && (folded || serverText)) {
-                c.caramServerSearch = text;
                 delete c.lines_searched;  // no stale browser-side filter over the reloaded lines
-                text ? c.updateOption("filter_search_bar", text, true) : c.deleteOption("filter_search_bar", true);
+                text ? (c.options.filter_search_bar = text) : delete c.options.filter_search_bar;
+                // reload("") drops every cached section: reload("filter_search_bar") keeps the cache when
+                // the first load had no search key, and then silently shows the old lines.
+                c.incrementCallNumber();
+                c.reload("", c.options);
             } else {
                 clientSearch();
             }
         }, 500);
         onMounted(() => {
-            const serverText = this.controller.caramServerSearch;
+            const serverText = this.controller.options.caram_server_search;
             if (serverText && !this.searchText.el.value) {
                 this.searchText.el.value = serverText;
             }

@@ -11,3 +11,4 @@ class PartnerLedgerCustomHandler(models.AbstractModel):
         search = options.get('filter_search_bar')
         if search and options['export_mode'] != 'print':
             options['forced_domain'] = options.get('forced_domain', []) + [('partner_id.name', 'ilike', search)]
+            options['caram_server_search'] = search  # tells the browser the lines are already filtered
