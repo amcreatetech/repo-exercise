@@ -106,6 +106,8 @@ class CaramRide(models.Model):
         "price_before_discount", "price_after_discount", "driver_commission_amount", "company_commission_amount",
     )
     sale_invoice_id = fields.Many2one("account.move", string="Sale Invoice", compute="_compute_sale_invoice_id")
+    # Airport ride: "Not Paid" until the airport employee receives the cash, then "Paid".
+    sale_invoice_payment_state = fields.Selection(related="sale_invoice_id.payment_state", string="Cash Received")
 
     def _compute_sale_invoice_id(self):
         for ride in self:
