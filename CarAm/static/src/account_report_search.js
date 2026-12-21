@@ -1,6 +1,8 @@
 /** @odoo-module */
-// Accounting report search re-checks every line against every match on each keystroke
-// (thousands of partner wallets => the browser freezes). Search once typing pauses instead.
+// Accounting report search, tuned for thousands of partner wallets:
+// - runs once typing pauses (the stock one re-checks every line on each keystroke and freezes);
+// - when partners are folded under A, B, ... (not loaded yet), the server filters them by name.
+import { onMounted } from "@odoo/owl";
 import { patch } from "@web/core/utils/patch";
 import { useDebounced } from "@web/core/utils/timing";
 import { AccountReportSearchBar } from "@account_reports/components/account_report/search_bar/search_bar";
@@ -8,6 +10,23 @@ import { AccountReportSearchBar } from "@account_reports/components/account_repo
 patch(AccountReportSearchBar.prototype, {
     setup() {
         super.setup();
-        this.search = useDebounced(this.search.bind(this), 500);
+        const clientSearch = this.search.bind(this);
+        this.search = useDebounced(() => {
+            const c = this.controller;
+            const text = this.searchText.el.value.trim();
+            const serverText = c.options.caram_server_search || "";
+            const folded = c.lines.some((line) => String(line.id).includes("groupby_prefix_group"));
+            if (text !== serverText && (folded || serverText)) {
+                text ? c.updateOption("filter_search_bar", text, true) : c.deleteOption("filter_search_bar", true);
+            } else {
+                clientSearch();
+            }
+        }, 500);
+        onMounted(() => {
+            const serverText = this.controller.options.caram_server_search;
+            if (serverText && !this.searchText.el.value) {
+                this.searchText.el.value = serverText;
+            }
+        });
     },
 });

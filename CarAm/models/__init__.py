@@ -11,3 +11,4 @@ from . import sale_subscription_plan
 from . import product_template
 from . import caram_ride
 from . import loyalty_card
+from . import account_partner_ledger
