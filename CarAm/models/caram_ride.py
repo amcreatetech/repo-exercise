@@ -77,6 +77,9 @@ class CaramRide(models.Model):
     coupon_value = fields.Monetary(default=0.0, readonly=True)
     coupon_description = fields.Text(readonly=True)
     coupon_credit_note_id = fields.Many2one("account.move", readonly=True)
+    # Coupon the rider got on an airport ride, shown as a discount line on his invoice. Unlike
+    # coupon_value it does NOT compensate the driver (Laravel cuts both shares by the coupon).
+    rider_coupon_value = fields.Monetary(string="Rider Coupon", default=0.0, readonly=True)
 
     # Trip details sent by Laravel (payload keys = field names); informational, no accounting effect.
     pickup_address = fields.Char(string="Pickup", readonly=True)
@@ -141,9 +144,11 @@ class CaramRide(models.Model):
             ("move_type", "in", ("out_invoice", "out_refund"))])
 
     @api.model
-    def _airport_doc(self, move_type, customer, amount, currency, date, company, ref, origin=None):
-        """Post an airport-ride customer invoice (`out_invoice`) or credit note (`out_refund`);
-        with `origin`, a debit / credit note linked to that original invoice."""
+    def _airport_doc(self, move_type, customer, amount, currency, date, company, ref, origin=None,
+                     coupon=0.0, coupon_label=None):
+        """Post an airport-ride customer invoice (`out_invoice`) or credit note (`out_refund`) of
+        `amount` (net); with `origin`, a debit / credit note linked to that original invoice.
+        With `coupon`: the fare line is the price before the coupon plus a negative coupon line."""
         product = self._get_config_product("airport_ride", company.id)
         vals = {
             "move_type": move_type,
@@ -155,9 +160,16 @@ class CaramRide(models.Model):
                 "product_id": product.id,
                 "name": ref,
                 "quantity": 1,
-                "price_unit": amount,
+                "price_unit": amount + coupon,
             })],
         }
+        if coupon:
+            vals["invoice_line_ids"].append((0, 0, {
+                "product_id": self._get_config_product("rider_coupon", company.id).id,
+                "name": coupon_label or _("Airport coupon"),
+                "quantity": 1,
+                "price_unit": -coupon,
+            }))
         if origin:  # adjustment of an existing document: link it, the original is never edited
             if move_type in ("out_refund", "in_refund"):
                 vals["reversed_entry_id"] = origin.id
@@ -243,7 +255,8 @@ class CaramRide(models.Model):
         self.ensure_one()
         label = f"Airport ride {self.ride_id}"
         if fare_amount and not self._airport_ride_docs(label):
-            self._airport_doc("out_invoice", self.rider_id, fare_amount, currency, date, company, label)
+            self._airport_doc("out_invoice", self.rider_id, fare_amount, currency, date, company, label,
+                              coupon=self.rider_coupon_value, coupon_label=self.coupon_description)
 
     def _airport_driver_bills(self):
         """Posted fee bills / refunds of this ride's external driver."""

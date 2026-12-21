@@ -67,6 +67,7 @@
                                     <field name="price_before_discount" widget="monetary" options="{'currency_field': 'currency_id'}"/>
                                     <field name="discount_amount" widget="monetary" options="{'currency_field': 'currency_id'}"/>
                                     <field name="coupon_value" widget="monetary" options="{'currency_field': 'currency_id'}"/>
+                                    <field name="rider_coupon_value" widget="monetary" options="{'currency_field': 'currency_id'}"/>
                                     <field name="coupon_description"/>
                                     <field name="price_after_discount" widget="monetary" options="{'currency_field': 'currency_id'}"/>
                                 </group>

@@ -2226,6 +2226,14 @@ class ContactRegistrationController(http.Controller):
 
             if trip_info:  # new ride or a later payRide (e.g. at the cash receipt): keep the latest details
                 ride.sudo().write(trip_info)
+            try:
+                rider_coupon = float(payload.get("rider_coupon_value") or 0.0)
+            except (TypeError, ValueError):
+                return request.make_json_response({"error": "rider_coupon_value must be a number"}, status=400)
+            if rider_coupon < 0:
+                return request.make_json_response({"error": "rider_coupon_value must be >= 0"}, status=400)
+            if rider_coupon and not ride.sale_invoice_id:  # only before the invoice exists
+                ride.sudo().write({"rider_coupon_value": rider_coupon})
 
             # Completed airport cash ride: invoice the rider now, even when the driver's entries
             # (create_entries) come later with the cash receipt. Idempotent.
