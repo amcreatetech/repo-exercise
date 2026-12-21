@@ -2181,6 +2181,11 @@ class ContactRegistrationController(http.Controller):
             if not driver.exists():
                 return request.make_json_response({"error": "Driver not found"}, status=404)
 
+            try:
+                trip_info = env["caram.ride"]._trip_info_vals(payload)
+            except UserError as e:
+                return request.make_json_response({"error": str(e)}, status=400)
+
             # -------------------- Find or Create Ride --------------------
             ride = env["caram.ride"].sudo().search(
                 [("ride_id", "=", ride_id)], limit=1
@@ -2218,6 +2223,9 @@ class ContactRegistrationController(http.Controller):
                         "coupon_description": coupon_description,
                     }
                 )
+
+            if trip_info:  # new ride or a later payRide (e.g. at the cash receipt): keep the latest details
+                ride.sudo().write(trip_info)
 
             # Completed airport cash ride: invoice the rider now, even when the driver's entries
             # (create_entries) come later with the cash receipt. Idempotent.
@@ -2368,6 +2376,7 @@ class ContactRegistrationController(http.Controller):
             if not ride.is_airport_trip:
                 return request.make_json_response({"error": "Only airport rides can be updated here"}, status=400)
 
+            ride.write(ride._trip_info_vals(payload))  # e.g. new prices / commissions after the edit
             result = ride.with_company(ride.company_id)._apply_airport_update(
                 fare_amount=amounts.get("fare_amount"),
                 expense_amount=amounts.get("expense_amount"),

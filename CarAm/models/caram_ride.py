@@ -77,12 +77,50 @@ class CaramRide(models.Model):
     coupon_value = fields.Monetary(default=0.0, readonly=True)
     coupon_description = fields.Text(readonly=True)
     coupon_credit_note_id = fields.Many2one("account.move", readonly=True)
+
+    # Trip details sent by Laravel (payload keys = field names); informational, no accounting effect.
+    pickup_address = fields.Char(string="Pickup", readonly=True)
+    dropoff_address = fields.Char(string="Drop-off", readonly=True)
+    distance_km = fields.Float(string="Distance (km)", digits=(16, 2), readonly=True)
+    passenger_name = fields.Char(string="Passenger", readonly=True,
+                                 help="Who actually rode; Rider is the paying account.")
+    ride_type = fields.Char(readonly=True)
+    ride_status = fields.Char(readonly=True)
+    zone_name = fields.Char(string="Zone", readonly=True)
+    vehicle_type = fields.Char(readonly=True)
+    requested_at = fields.Datetime(string="Created At", readonly=True)
+    started_at = fields.Datetime(readonly=True)
+    completed_at = fields.Datetime(readonly=True)
+    discount_amount = fields.Monetary(string="Discount", readonly=True)
+    price_before_discount = fields.Monetary(readonly=True)
+    price_after_discount = fields.Monetary(readonly=True)
+    driver_commission_amount = fields.Monetary(string="Driver Commission", readonly=True)
+    company_commission_amount = fields.Monetary(string="Company Commission", readonly=True)
+
+    _TRIP_INFO_FIELDS = (
+        "pickup_address", "dropoff_address", "distance_km", "passenger_name", "ride_type", "ride_status",
+        "zone_name", "vehicle_type", "requested_at", "started_at", "completed_at", "discount_amount",
+        "price_before_discount", "price_after_discount", "driver_commission_amount", "company_commission_amount",
+    )
     sale_invoice_id = fields.Many2one("account.move", string="Sale Invoice", compute="_compute_sale_invoice_id")
 
     def _compute_sale_invoice_id(self):
         for ride in self:
             ride.sale_invoice_id = self.env["account.move"].sudo().search(
                 [("move_type", "=", "out_invoice"), ("ref", "=", f"Airport ride {ride.ride_id}")], limit=1)
+
+    @api.model
+    def _trip_info_vals(self, payload):
+        """The trip-detail fields Laravel sent with a value; null means "not known", so the stored
+        value is kept (Laravel always sends all keys). Datetimes: UTC "YYYY-MM-DD HH:MM:SS"."""
+        vals = {key: payload[key] for key in self._TRIP_INFO_FIELDS if payload.get(key) is not None}
+        for key in ("requested_at", "started_at", "completed_at"):
+            if key in vals:
+                try:
+                    vals[key] = fields.Datetime.to_datetime(vals[key] or False)
+                except ValueError:
+                    raise UserError(_('%s must be a UTC datetime "YYYY-MM-DD HH:MM:SS".') % key)
+        return vals
 
     def _get_config_product(self, comp_type, company_id):
         """Product mapped to `comp_type` for the company, falling back to a parent company."""

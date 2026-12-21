@@ -46,6 +46,36 @@
                     </group>
 
                     <notebook>
+                        <page string="Trip Details">
+                            <group>
+                                <group string="Trip">
+                                    <field name="passenger_name"/>
+                                    <field name="pickup_address"/>
+                                    <field name="dropoff_address"/>
+                                    <field name="distance_km"/>
+                                    <field name="ride_type"/>
+                                    <field name="ride_status"/>
+                                    <field name="zone_name"/>
+                                    <field name="vehicle_type"/>
+                                </group>
+                                <group string="Times">
+                                    <field name="requested_at"/>
+                                    <field name="started_at"/>
+                                    <field name="completed_at"/>
+                                </group>
+                                <group string="Prices">
+                                    <field name="price_before_discount" widget="monetary" options="{'currency_field': 'currency_id'}"/>
+                                    <field name="discount_amount" widget="monetary" options="{'currency_field': 'currency_id'}"/>
+                                    <field name="coupon_value" widget="monetary" options="{'currency_field': 'currency_id'}"/>
+                                    <field name="coupon_description"/>
+                                    <field name="price_after_discount" widget="monetary" options="{'currency_field': 'currency_id'}"/>
+                                </group>
+                                <group string="Commissions">
+                                    <field name="driver_commission_amount" widget="monetary" options="{'currency_field': 'currency_id'}"/>
+                                    <field name="company_commission_amount" widget="monetary" options="{'currency_field': 'currency_id'}"/>
+                                </group>
+                            </group>
+                        </page>
                         <page string="Payments">
                             <group>
                                 <group>
