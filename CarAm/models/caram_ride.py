@@ -74,12 +74,14 @@ class CaramRide(models.Model):
     is_airport_trip = fields.Boolean(default=False, readonly=True)
     note_from_api = fields.Text(readonly=True)
     api_payload = fields.Text(readonly=True)
-    coupon_value = fields.Monetary(default=0.0, readonly=True)
-    coupon_description = fields.Text(readonly=True)
+    coupon_value = fields.Monetary(string="Driver-Compensated Coupon", default=0.0, readonly=True,
+                                   help="كوبون الرحلات العادية: تتحمّله الشركة ويُعوَّض السائق عنه في محفظته. دائماً صفر في رحلات المطار.")
+    coupon_description = fields.Text(string="Coupon Code", readonly=True, help="كود الكوبون الذي استعمله الراكب، مثل Airport.")
     coupon_credit_note_id = fields.Many2one("account.move", readonly=True)
     # Coupon the rider got on an airport ride, shown as a discount line on his invoice. Unlike
     # coupon_value it does NOT compensate the driver (Laravel cuts both shares by the coupon).
-    rider_coupon_value = fields.Monetary(string="Rider Coupon", default=0.0, readonly=True)
+    rider_coupon_value = fields.Monetary(string="Rider Coupon Amount", default=0.0, readonly=True,
+                                         help="قيمة كوبون الراكب في رحلات المطار. تظهر سطر خصم في فاتورة الراكب، ولا يُعوَّض السائق عنها.")
 
     # Trip details sent by Laravel (payload keys = field names); informational, no accounting effect.
     pickup_address = fields.Char(string="Pickup", readonly=True)
@@ -94,20 +96,27 @@ class CaramRide(models.Model):
     requested_at = fields.Datetime(string="Created At", readonly=True)
     started_at = fields.Datetime(readonly=True)
     completed_at = fields.Datetime(readonly=True)
-    discount_amount = fields.Monetary(string="Discount", readonly=True)
-    price_before_discount = fields.Monetary(readonly=True)
-    price_after_discount = fields.Monetary(readonly=True)
-    driver_commission_amount = fields.Monetary(string="Driver Commission", readonly=True)
-    company_commission_amount = fields.Monetary(string="Company Commission", readonly=True)
+    discount_amount = fields.Monetary(string="Company Discount Amount", readonly=True,
+                                      help="خصم الشركة على الرحلة بعد الكوبون. يظهر سطر خصم في فاتورة الراكب.")
+    discount_percent = fields.Float(string="Company Discount %", readonly=True, help="نسبة خصم الشركة، تُحسب على السعر بعد الكوبون.")
+    coupon_percent = fields.Float(string="Coupon %", readonly=True, help="نسبة الكوبون من السعر الأصلي. فارغة إذا كان الكوبون مبلغاً ثابتاً.")
+    price_before_discount = fields.Monetary(string="Original Fare", readonly=True, help="سعر الرحلة الأصلي قبل الكوبون والخصم.")
+    price_after_discount = fields.Monetary(string="Net Fare (Paid by Rider)", readonly=True,
+                                           help="ما يدفعه الراكب فعلاً = السعر الأصلي - الكوبون - خصم الشركة.")
+    driver_commission_amount = fields.Monetary(string="Driver Share", readonly=True, help="حصة الكابتن من السعر الصافي.")
+    company_commission_amount = fields.Monetary(string="Company Share", readonly=True,
+                                                help="حصة الشركة من السعر الصافي. حصة الكابتن + حصة الشركة = السعر الصافي.")
 
     _TRIP_INFO_FIELDS = (
         "pickup_address", "dropoff_address", "distance_km", "passenger_name", "ride_type", "ride_status",
         "zone_name", "vehicle_type", "requested_at", "started_at", "completed_at", "discount_amount",
-        "price_before_discount", "price_after_discount", "driver_commission_amount", "company_commission_amount",
+        "discount_percent", "coupon_percent", "price_before_discount", "price_after_discount", "driver_commission_amount", "company_commission_amount",
     )
-    sale_invoice_id = fields.Many2one("account.move", string="Sale Invoice", compute="_compute_sale_invoice_id")
+    sale_invoice_id = fields.Many2one("account.move", string="Rider Invoice", compute="_compute_sale_invoice_id",
+                                      help="فاتورة الراكب لرحلة المطار، تُنشأ عند اكتمال الرحلة.")
     # Airport ride: "Not Paid" until the airport employee receives the cash, then "Paid".
-    sale_invoice_payment_state = fields.Selection(related="sale_invoice_id.payment_state", string="Cash Received")
+    sale_invoice_payment_state = fields.Selection(related="sale_invoice_id.payment_state", string="Cash Received",
+                                                  help="Not Paid: موظف المطار لم يستلم المبلغ بعد. Paid: استُلم المبلغ وسُجّل قيد التسوية.")
 
     def _compute_sale_invoice_id(self):
         for ride in self:
@@ -147,10 +156,11 @@ class CaramRide(models.Model):
 
     @api.model
     def _airport_doc(self, move_type, customer, amount, currency, date, company, ref, origin=None,
-                     coupon=0.0, coupon_label=None):
+                     deductions=()):
         """Post an airport-ride customer invoice (`out_invoice`) or credit note (`out_refund`) of
         `amount` (net); with `origin`, a debit / credit note linked to that original invoice.
-        With `coupon`: the fare line is the price before the coupon plus a negative coupon line."""
+        `deductions`: (config type, label, amount) shown as negative lines; the fare line is then
+        the price before them, so the total stays `amount`."""
         product = self._get_config_product("airport_ride", company.id)
         vals = {
             "move_type": move_type,
@@ -162,15 +172,15 @@ class CaramRide(models.Model):
                 "product_id": product.id,
                 "name": ref,
                 "quantity": 1,
-                "price_unit": amount + coupon,
+                "price_unit": amount + sum(d[2] for d in deductions),
             })],
         }
-        if coupon:
+        for comp_type, label, value in deductions:
             vals["invoice_line_ids"].append((0, 0, {
-                "product_id": self._get_config_product("rider_coupon", company.id).id,
-                "name": coupon_label or _("Airport coupon"),
+                "product_id": self._get_config_product(comp_type, company.id).id,
+                "name": label,
                 "quantity": 1,
-                "price_unit": -coupon,
+                "price_unit": -value,
             }))
         if origin:  # adjustment of an existing document: link it, the original is never edited
             if move_type in ("out_refund", "in_refund"):
@@ -257,8 +267,14 @@ class CaramRide(models.Model):
         self.ensure_one()
         label = f"Airport ride {self.ride_id}"
         if fare_amount and not self._airport_ride_docs(label):
+            pct = lambda p: f" ({p:g}%)" if p else ""
+            deductions = [d for d in (
+                ("rider_coupon", (self.coupon_description or _("Coupon")) + pct(self.coupon_percent),
+                 self.rider_coupon_value),
+                ("discount", _("Company Discount") + pct(self.discount_percent), self.discount_amount),
+            ) if d[2]]
             self._airport_doc("out_invoice", self.rider_id, fare_amount, currency, date, company, label,
-                              coupon=self.rider_coupon_value, coupon_label=self.coupon_description)
+                              deductions=deductions)
 
     def _airport_driver_bills(self):
         """Posted fee bills / refunds of this ride's external driver."""

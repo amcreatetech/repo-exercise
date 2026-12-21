@@ -21,9 +21,10 @@ Config = env["caram.compensation.product.config"]
 if not Config.search([("company_id", "parent_of", COMPANY_ID), ("type", "=", "airport_ride")]):
     product = env["product.product"].create({"name": "TMP Airport Ride", "type": "service", "taxes_id": [(5, 0, 0)]})
     Config.create({"company_id": COMPANY_ID, "type": "airport_ride", "product_id": product.id})
-if not Config.search([("company_id", "parent_of", COMPANY_ID), ("type", "=", "rider_coupon")]):
-    product = env["product.product"].create({"name": "TMP Rider Coupon", "type": "service", "taxes_id": [(5, 0, 0)]})
-    Config.create({"company_id": COMPANY_ID, "type": "rider_coupon", "product_id": product.id})
+for comp_type in ("rider_coupon", "discount"):
+    if not Config.search([("company_id", "parent_of", COMPANY_ID), ("type", "=", comp_type)]):
+        product = env["product.product"].create({"name": f"TMP {comp_type}", "type": "service", "taxes_id": [(5, 0, 0)]})
+        Config.create({"company_id": COMPANY_ID, "type": comp_type, "product_id": product.id})
 
 cards = env["loyalty.card"].sudo()
 rider = cards.search([("partner_id.contact_type", "=", "rider")], limit=1).partner_id
@@ -176,19 +177,21 @@ assert History.search(fee_line).mapped("status") == ["posted"], "receipt posts t
 Ride._book_airport_cash_receipt("TMP-AIRPORT-I", employee, FARE, cur, None, company)
 assert ride_i.sale_invoice_id.payment_state in ("paid", "in_payment"), ride_i.sale_invoice_id.payment_state
 
-# J. Damascus -> airport with a rider coupon: Laravel sends the net fare + rider_coupon_value.
-#    Invoice = gross fare line + negative coupon line; total stays the net the employee collects.
+# J. Damascus -> airport, real case: 6200, coupon 25% = 1550, company discount 8% = 372, net 4278.
+#    Invoice = 6200 fare line + two negative lines; total stays the net the employee collects.
 ride_j = Ride.create({
     "ride_id": "TMP-AIRPORT-J", "company_id": COMPANY_ID, "rider_id": rider.id, "driver_id": driver.id,
-    "fare_amount": 4000, "cash_paid": 4000, "expense_amount": EXPENSE, "rider_coupon_value": 800,
+    "fare_amount": 4278, "cash_paid": 4278, "expense_amount": EXPENSE, "rider_coupon_value": 1550,
+    "coupon_percent": 25, "coupon_description": "Airport", "discount_amount": 372, "discount_percent": 8,
     "driver_type": "external", "is_airport_trip": True, "payment_mode": "cash_only",
 })
-ride_j._ensure_airport_invoice(4000, cur, None, company)
+ride_j._ensure_airport_invoice(4278, cur, None, company)
 inv_j = ride_j.sale_invoice_id
 prices = sorted(inv_j.invoice_line_ids.mapped("price_subtotal"))
-assert cur.compare_amounts(inv_j.amount_total, 4000) == 0 and prices == [-800, 4800], prices
+assert cur.compare_amounts(inv_j.amount_total, 4278) == 0 and prices == [-1550, -372, 6200], prices
+assert "Airport (25%)" in inv_j.invoice_line_ids.mapped("name"), inv_j.invoice_line_ids.mapped("name")
 assert not Move.search_count([("move_type", "=", "in_refund"), ("ref", "ilike", "TMP-AIRPORT-J")]), "driver not compensated"
-Ride._book_airport_cash_receipt("TMP-AIRPORT-J", employee, 4000, cur, None, company)
+Ride._book_airport_cash_receipt("TMP-AIRPORT-J", employee, 4278, cur, None, company)
 assert inv_j.payment_state in ("paid", "in_payment"), inv_j.payment_state
 
 # G. cancellation: everything back to zero, the employee holds nothing for ride A anymore
