@@ -8,6 +8,15 @@ log = logging.getLogger(__name__)
 class ResPartner(models.Model):
     _inherit = 'res.partner'
 
+    @api.model
+    def _caram_partner_ledger_defaults(self):
+        """Run on CarAm install/upgrade (data/partner_ledger_defaults.xml); no-op without account_reports."""
+        report = self.env.ref('account_reports.partner_ledger_report', raise_if_not_found=False)
+        if report:
+            # ponytail: prefix groups = Odoo's own paging: above 300 partners they fold under A, B, ...
+            report.write({'default_opening_date_filter': 'this_month', 'filter_hide_0_lines': 'by_default',
+                          'prefix_groups_threshold': 300})
+
     sub_id = fields.Char(
         string='Platform ID',
         help='External platform identifier (Sub ID)',

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Partner Ledger opens light: this month, zero-balance partners hidden (thousands of wallets). -->
+    <function model="res.partner" name="_caram_partner_ledger_defaults"/>
+</odoo>

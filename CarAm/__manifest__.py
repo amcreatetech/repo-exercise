@@ -22,6 +22,7 @@
         'account',
         'sale',
         'sale_subscription',
+        'account_reports',
     ],
     'data': [
         'security/ir.model.access.csv',
@@ -37,7 +38,11 @@
         "views/caram_compensation_product_config_views.xml",
         'views/caram_menus.xml',
         'wizards/loyalty_history_wizard_views.xml',
+        'data/partner_ledger_defaults.xml',
     ],
+    'assets': {
+        'web.assets_backend': ['CarAm/static/src/account_report_search.js'],
+    },
     'installable': True,
     'application': True,
     'auto_install': False,
