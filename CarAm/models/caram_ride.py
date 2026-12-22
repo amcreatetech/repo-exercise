@@ -122,6 +122,16 @@ class CaramRide(models.Model):
     sale_invoice_payment_state = fields.Selection(related="sale_invoice_id.payment_state", string="Cash Received",
                                                   help="Not Paid: موظف المطار لم يستلم المبلغ بعد. Paid: استُلم المبلغ وسُجّل قيد التسوية.")
 
+    driver_bill_id = fields.Many2one("account.move", string="Driver Bill", compute="_compute_driver_bill_id",
+                                     help="فاتورة أجرة الكابتن الخارجي (ذمة دائنة له)، تُنشأ عند اكتمال الرحلة.")
+    driver_bill_payment_state = fields.Selection(related="driver_bill_id.payment_state", string="Driver Bill Status")
+
+    def _compute_driver_bill_id(self):
+        for ride in self:
+            ride.driver_bill_id = self.env["account.move"].sudo().search(
+                [("move_type", "=", "in_invoice"), ("ref", "=like", f"Ride {ride.ride_id} expense amount %")],
+                order="id", limit=1)
+
     def _compute_sale_invoice_id(self):
         for ride in self:
             ride.sale_invoice_id = self.env["account.move"].sudo().search(

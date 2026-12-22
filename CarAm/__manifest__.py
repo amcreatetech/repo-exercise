@@ -42,7 +42,7 @@
         'data/ride_move_links.xml',
     ],
     'assets': {
-        'web.assets_backend': ['CarAm/static/src/account_report_search.js'],
+        'web.assets_backend': ['CarAm/static/src/account_report_search.js', 'CarAm/static/src/x2many_open_form.js'],
     },
     'installable': True,
     'application': True,

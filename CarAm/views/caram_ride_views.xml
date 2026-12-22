@@ -82,7 +82,21 @@
                             </group>
                         </page>
                         <page string="Accounting" name="accounting">
-                            <field name="move_ids" nolabel="1">
+                            <group invisible="not sale_invoice_id and not driver_bill_id">
+                                <group>
+                                    <field name="sale_invoice_id" invisible="not sale_invoice_id"/>
+                                    <field name="sale_invoice_payment_state" widget="badge" invisible="not sale_invoice_id"
+                                           decoration-success="sale_invoice_payment_state in ('paid', 'in_payment')"
+                                           decoration-danger="sale_invoice_payment_state == 'not_paid'"/>
+                                </group>
+                                <group>
+                                    <field name="driver_bill_id" invisible="not driver_bill_id"/>
+                                    <field name="driver_bill_payment_state" widget="badge" invisible="not driver_bill_id"
+                                           decoration-success="driver_bill_payment_state in ('paid', 'in_payment')"
+                                           decoration-warning="driver_bill_payment_state in ('not_paid', 'partial')"/>
+                                </group>
+                            </group>
+                            <field name="move_ids" nolabel="1" widget="caram_x2many_open_form">
                                 <list create="0" delete="0">
                                     <field name="name"/>
                                     <field name="move_type"/>
@@ -108,10 +122,6 @@
                                 <group>
                                    
                                     <field name="is_airport_trip" widget="boolean"/>
-                                    <field name="sale_invoice_id" invisible="not sale_invoice_id"/>
-                                    <field name="sale_invoice_payment_state" widget="badge" invisible="not sale_invoice_id"
-                                           decoration-success="sale_invoice_payment_state in ('paid', 'in_payment')"
-                                           decoration-danger="sale_invoice_payment_state == 'not_paid'"/>
                                     <field name="note_from_api"/>
                                     <field name="api_payload"/>
                                     <field name="driver_type"/>
