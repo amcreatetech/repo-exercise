@@ -64,18 +64,19 @@
                                     <field name="completed_at"/>
                                 </group>
                                 <group string="Prices">
-                                    <field name="price_before_discount" widget="monetary" options="{'currency_field': 'currency_id'}"/>
+                                    <field name="trip_currency_id" options="{'no_open': True}"/>
+                                    <field name="price_before_discount" widget="monetary" options="{'currency_field': 'trip_currency_id'}"/>
                                     <field name="coupon_description"/>
                                     <field name="coupon_percent"/>
-                                    <field name="rider_coupon_value" widget="monetary" options="{'currency_field': 'currency_id'}"/>
+                                    <field name="rider_coupon_value" widget="monetary" options="{'currency_field': 'trip_currency_id'}"/>
                                     <field name="discount_percent"/>
-                                    <field name="discount_amount" widget="monetary" options="{'currency_field': 'currency_id'}"/>
-                                    <field name="coupon_value" widget="monetary" options="{'currency_field': 'currency_id'}"/>
-                                    <field name="price_after_discount" widget="monetary" options="{'currency_field': 'currency_id'}"/>
+                                    <field name="discount_amount" widget="monetary" options="{'currency_field': 'trip_currency_id'}"/>
+                                    <field name="coupon_value" widget="monetary" options="{'currency_field': 'trip_currency_id'}"/>
+                                    <field name="price_after_discount" widget="monetary" options="{'currency_field': 'trip_currency_id'}"/>
                                 </group>
                                 <group string="Commissions">
-                                    <field name="driver_commission_amount" widget="monetary" options="{'currency_field': 'currency_id'}"/>
-                                    <field name="company_commission_amount" widget="monetary" options="{'currency_field': 'currency_id'}"/>
+                                    <field name="driver_commission_amount" widget="monetary" options="{'currency_field': 'trip_currency_id'}"/>
+                                    <field name="company_commission_amount" widget="monetary" options="{'currency_field': 'trip_currency_id'}"/>
                                 </group>
                             </group>
                         </page>

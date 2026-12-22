@@ -98,6 +98,9 @@ class CaramRide(models.Model):
     completed_at = fields.Datetime(readonly=True)
     discount_amount = fields.Monetary(string="Company Discount Amount", readonly=True,
                                       help="خصم الشركة على الرحلة بعد الكوبون. يظهر سطر خصم في فاتورة الراكب.")
+    trip_currency_id = fields.Many2one(
+        "res.currency", string="Trip Currency", readonly=True,
+        help="عملة أرقام تفاصيل الرحلة كما أرسلها Laravel (ليرة سورية أو دولار).")
     discount_percent = fields.Float(string="Company Discount %", readonly=True, help="نسبة خصم الشركة، تُحسب على السعر بعد الكوبون.")
     coupon_percent = fields.Float(string="Coupon %", readonly=True, help="نسبة الكوبون من السعر الأصلي. فارغة إذا كان الكوبون مبلغاً ثابتاً.")
     price_before_discount = fields.Monetary(string="Original Fare", readonly=True, help="سعر الرحلة الأصلي قبل الكوبون والخصم.")
@@ -134,6 +137,8 @@ class CaramRide(models.Model):
                     vals[key] = fields.Datetime.to_datetime(vals[key] or False)
                 except ValueError:
                     raise UserError(_('%s must be a UTC datetime "YYYY-MM-DD HH:MM:SS".') % key)
+        if payload.get("currency_id"):  # the trip-detail amounts are in the request's currency
+            vals["trip_currency_id"] = int(payload["currency_id"])
         return vals
 
     def _get_config_product(self, comp_type, company_id):
