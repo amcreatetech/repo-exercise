@@ -36,3 +36,13 @@ class AccountMove(models.Model):
                 vals.setdefault("caram_ride_id", ride_id)
                 vals["ref"] = vals.get("ref") or ref
         return super().create(vals_list)
+
+    def action_open_caram_ride(self):
+        self.ensure_one()
+        return {
+            "type": "ir.actions.act_window",
+            "res_model": "caram.ride",
+            "res_id": self.caram_ride_id.id,
+            "views": [(False, "form")],
+            "target": "current",
+        }
