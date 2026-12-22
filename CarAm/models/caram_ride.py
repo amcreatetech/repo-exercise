@@ -1349,11 +1349,27 @@ class CaramRide(models.Model):
                AND r.ride_id = substring(m.ref from '^(?:Airport ride|Ride) (\d+)(?:\D|$)')
         """)
         by_ref = cr.rowcount
+        # the API request saved on the move ({'ride_id': 29600, ...} or JSON)
+        cr.execute(r"""
+            UPDATE account_move m SET caram_ride_id = r.id
+              FROM caram_ride r
+             WHERE m.caram_ride_id IS NULL AND m.api_payload IS NOT NULL
+               AND r.ride_id = substring(m.api_payload from '[''"]ride_id[''"]\s*:\s*[''"]?(\d+)')
+        """)
+        by_payload = cr.rowcount
+        # Laravel airport withdraw note: "طلب رحلة من المطار#29586"
+        cr.execute(r"""
+            UPDATE account_move m SET caram_ride_id = r.id
+              FROM caram_ride r
+             WHERE m.caram_ride_id IS NULL
+               AND r.ride_id = substring(m.ref from 'رحلة.*#(\d+)\s*$')
+        """)
+        by_ref += cr.rowcount
         cr.execute("""
             UPDATE account_move m SET ref = 'Ride ' || r.ride_id
               FROM caram_ride r
              WHERE m.caram_ride_id = r.id AND COALESCE(m.ref, '') = ''
         """)
-        _logger.info("CarAm: linked old moves to rides: %s via wallet lines, %s via ref, %s refs set",
-                     by_history, by_ref, cr.rowcount)
+        _logger.info("CarAm: linked old moves to rides: %s via wallet lines, %s via ref, %s via api payload, %s refs set",
+                     by_history, by_ref, by_payload, cr.rowcount)
         self.env["account.move"].invalidate_model(["caram_ride_id", "ref"])
