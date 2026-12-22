@@ -39,6 +39,7 @@
         'views/caram_menus.xml',
         'wizards/loyalty_history_wizard_views.xml',
         'data/partner_ledger_defaults.xml',
+        'data/ride_move_links.xml',
     ],
     'assets': {
         'web.assets_backend': ['CarAm/static/src/account_report_search.js'],

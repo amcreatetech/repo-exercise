@@ -81,6 +81,20 @@
                                 </group>
                             </group>
                         </page>
+                        <page string="Accounting" name="accounting">
+                            <field name="move_ids" nolabel="1">
+                                <list create="0" delete="0">
+                                    <field name="name"/>
+                                    <field name="move_type"/>
+                                    <field name="ref"/>
+                                    <field name="partner_id"/>
+                                    <field name="date"/>
+                                    <field name="amount_total_signed" sum="Total"/>
+                                    <field name="payment_state" widget="badge"/>
+                                    <field name="state" widget="badge"/>
+                                </list>
+                            </field>
+                        </page>
                         <page string="Payments">
                             <group>
                                 <group>

@@ -1,4 +1,4 @@
-from odoo import models, fields
+from odoo import api, models, fields
 
 
 class AccountMove(models.Model):
@@ -23,4 +23,16 @@ class AccountMove(models.Model):
         readonly=True,
         help="Full JSON request body received from the API when this move was created.",
     )
+    caram_ride_id = fields.Many2one("caram.ride", string="Ride", index=True, copy=False, readonly=True)
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        """Moves created while handling a ride (context caram_ride_id, set by the ride API) are
+        linked to it, and get "Ride <id>" as reference when they have none."""
+        ride_id = self.env.context.get("caram_ride_id")
+        if ride_id:
+            ref = f"Ride {self.env['caram.ride'].sudo().browse(ride_id).ride_id}"
+            for vals in vals_list:
+                vals.setdefault("caram_ride_id", ride_id)
+                vals["ref"] = vals.get("ref") or ref
+        return super().create(vals_list)

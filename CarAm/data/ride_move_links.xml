@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Runs on every upgrade; only touches moves not linked yet. -->
+    <function model="caram.ride" name="_caram_link_old_moves"/>
+</odoo>

@@ -2224,6 +2224,10 @@ class ContactRegistrationController(http.Controller):
                     }
                 )
 
+            # every invoice / bill / entry created for this ride from here on is linked to it (account.move.create)
+            env = env(context=dict(env.context, caram_ride_id=ride.id))
+            ride = ride.with_context(caram_ride_id=ride.id)
+
             if trip_info:  # new ride or a later payRide (e.g. at the cash receipt): keep the latest details
                 ride.sudo()._write_trip_info(trip_info)
             try:
@@ -2383,6 +2387,7 @@ class ContactRegistrationController(http.Controller):
                 return request.make_json_response({"error": "Ride not found"}, status=404)
             if not ride.is_airport_trip:
                 return request.make_json_response({"error": "Only airport rides can be updated here"}, status=400)
+            ride = ride.with_context(caram_ride_id=ride.id)
 
             ride._write_trip_info(ride._trip_info_vals(payload))  # e.g. new prices / commissions after the edit
             result = ride.with_company(ride.company_id)._apply_airport_update(

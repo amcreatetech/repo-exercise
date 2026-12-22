@@ -6,8 +6,9 @@
         <field name="inherit_id" ref="account.view_move_form"/>
         <field name="arch" type="xml">
             <xpath expr="//sheet" position="inside">
-                <notebook name="caram_move_notebook" invisible="not is_from_api">
+                <notebook name="caram_move_notebook" invisible="not is_from_api and not caram_ride_id">
                     <page string="CarAm" name="caram_move">
+                        <group><field name="caram_ride_id" invisible="not caram_ride_id"/></group>
                         <field name="note_from_api" colspan="2" nolabel="1" placeholder="No API note"/>
                         <field name="api_payload" colspan="2" widget="text" nolabel="1" placeholder="No API payload"/>
                     </page>

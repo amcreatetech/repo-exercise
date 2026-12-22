@@ -115,6 +115,7 @@ class CaramRide(models.Model):
         "zone_name", "vehicle_type", "requested_at", "started_at", "completed_at", "discount_amount",
         "discount_percent", "coupon_percent", "price_before_discount", "price_after_discount", "driver_commission_amount", "company_commission_amount",
     )
+    move_ids = fields.One2many("account.move", "caram_ride_id", string="Accounting Documents", readonly=True)
     sale_invoice_id = fields.Many2one("account.move", string="Rider Invoice", compute="_compute_sale_invoice_id",
                                       help="فاتورة الراكب لرحلة المطار، تُنشأ عند اكتمال الرحلة.")
     # Airport ride: "Not Paid" until the airport employee receives the cash, then "Paid".
@@ -269,9 +270,11 @@ class CaramRide(models.Model):
         if self.env["account.move"].sudo().search_count(
                 [("ref", "=like", f"{label} - cash received by %"), ("state", "=", "posted")]):
             return None
+        ride = self.sudo().search([("ride_id", "=", ride_ref)], limit=1)
+        if ride:  # link the receipt (and an invoice made here) to the ride
+            self = self.with_context(caram_ride_id=ride.id)
         docs = self._airport_ride_docs(label)
         if not docs.filtered(lambda m: m.ref == label and m.move_type == "out_invoice"):
-            ride = self.sudo().search([("ride_id", "=", ride_ref)], limit=1)
             docs |= self._airport_doc("out_invoice", ride.rider_id or employee, amount, currency, date,
                                       ride.company_id or company, label)
         return self._airport_settle(docs, employee, amount, currency, date,
@@ -1326,3 +1329,31 @@ class CaramRide(models.Model):
             "penalties_applied": bool(driver_penalty_amount or rider_penalty_amount),
         }
         return response
+
+    @api.model
+    def _caram_link_old_moves(self):
+        """Link accounting documents created before caram_ride_id existed, and give them a ref.
+        Ride number comes from the wallet line description ("Ride commission 29600 (cash)") or the move ref."""
+        cr = self.env.cr
+        cr.execute(r"""
+            UPDATE account_move m SET caram_ride_id = r.id
+              FROM loyalty_history h, caram_ride r
+             WHERE h.order_model = 'account.move' AND h.order_id = m.id AND m.caram_ride_id IS NULL
+               AND r.ride_id = substring(h.description from '^(?:Ride|Driver) [A-Za-z ]+? (\d+) \(')
+        """)
+        by_history = cr.rowcount
+        cr.execute(r"""
+            UPDATE account_move m SET caram_ride_id = r.id
+              FROM caram_ride r
+             WHERE m.caram_ride_id IS NULL
+               AND r.ride_id = substring(m.ref from '^(?:Airport ride|Ride) (\d+)(?:\D|$)')
+        """)
+        by_ref = cr.rowcount
+        cr.execute("""
+            UPDATE account_move m SET ref = 'Ride ' || r.ride_id
+              FROM caram_ride r
+             WHERE m.caram_ride_id = r.id AND COALESCE(m.ref, '') = ''
+        """)
+        _logger.info("CarAm: linked old moves to rides: %s via wallet lines, %s via ref, %s refs set",
+                     by_history, by_ref, cr.rowcount)
+        self.env["account.move"].invalidate_model(["caram_ride_id", "ref"])
