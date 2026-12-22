@@ -2225,7 +2225,7 @@ class ContactRegistrationController(http.Controller):
                 )
 
             if trip_info:  # new ride or a later payRide (e.g. at the cash receipt): keep the latest details
-                ride.sudo().write(trip_info)
+                ride.sudo()._write_trip_info(trip_info)
             try:
                 rider_coupon = float(payload.get("rider_coupon_value") or 0.0)
             except (TypeError, ValueError):
@@ -2384,7 +2384,7 @@ class ContactRegistrationController(http.Controller):
             if not ride.is_airport_trip:
                 return request.make_json_response({"error": "Only airport rides can be updated here"}, status=400)
 
-            ride.write(ride._trip_info_vals(payload))  # e.g. new prices / commissions after the edit
+            ride._write_trip_info(ride._trip_info_vals(payload))  # e.g. new prices / commissions after the edit
             result = ride.with_company(ride.company_id)._apply_airport_update(
                 fare_amount=amounts.get("fare_amount"),
                 expense_amount=amounts.get("expense_amount"),

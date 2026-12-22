@@ -106,9 +106,9 @@ class CaramRide(models.Model):
     price_before_discount = fields.Monetary(string="Original Fare", readonly=True, help="سعر الرحلة الأصلي قبل الكوبون والخصم.")
     price_after_discount = fields.Monetary(string="Net Fare (Paid by Rider)", readonly=True,
                                            help="ما يدفعه الراكب فعلاً = السعر الأصلي - الكوبون - خصم الشركة.")
-    driver_commission_amount = fields.Monetary(string="Driver Share", readonly=True, help="حصة الكابتن من السعر الصافي.")
+    driver_commission_amount = fields.Monetary(string="Driver Share", readonly=True, help="حصة الكابتن، بالليرة السورية دائماً حتى في رحلات الدولار.")
     company_commission_amount = fields.Monetary(string="Company Share", readonly=True,
-                                                help="حصة الشركة من السعر الصافي. حصة الكابتن + حصة الشركة = السعر الصافي.")
+                                                help="حصة الشركة، بالليرة السورية دائماً حتى في رحلات الدولار.")
 
     _TRIP_INFO_FIELDS = (
         "pickup_address", "dropoff_address", "distance_km", "passenger_name", "ride_type", "ride_status",
@@ -140,6 +140,18 @@ class CaramRide(models.Model):
         if payload.get("currency_id"):  # the trip-detail amounts are in the request's currency
             vals["trip_currency_id"] = int(payload["currency_id"])
         return vals
+
+    def _write_trip_info(self, vals):
+        """Store the trip details, unless they come in another currency than the stored ones: Laravel
+        sends a USD ride at completion and again in SYP at the cash receipt, and mixing the two sets
+        would show SYP prices next to a USD coupon."""
+        for ride in self:
+            other = vals.get("trip_currency_id")
+            if other and ride.trip_currency_id and other != ride.trip_currency_id.id:
+                _logger.info("Ride %s: trip details in currency %s ignored (kept %s)",
+                             ride.ride_id, other, ride.trip_currency_id.name)
+                continue
+            ride.write(vals)
 
     def _get_config_product(self, comp_type, company_id):
         """Product mapped to `comp_type` for the company, falling back to a parent company."""
