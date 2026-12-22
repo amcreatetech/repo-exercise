@@ -98,6 +98,9 @@ class CaramRide(models.Model):
     completed_at = fields.Datetime(readonly=True)
     discount_amount = fields.Monetary(string="Company Discount Amount", readonly=True,
                                       help="خصم الشركة على الرحلة بعد الكوبون. يظهر سطر خصم في فاتورة الراكب.")
+    cash_collected = fields.Char(
+        compute="_compute_cash_collected",
+        help="ما استلمه موظف المطار فعلاً، بالعملة التي دُفع بها (مثلاً بالدولار)، ومن استلمه.")
     trip_currency_id = fields.Many2one(
         "res.currency", string="Trip Currency", readonly=True,
         help="عملة أرقام تفاصيل الرحلة كما أرسلها Laravel (ليرة سورية أو دولار).")
@@ -125,6 +128,15 @@ class CaramRide(models.Model):
         for ride in self:
             ride.sale_invoice_id = self.env["account.move"].sudo().search(
                 [("move_type", "=", "out_invoice"), ("ref", "=", f"Airport ride {ride.ride_id}")], limit=1)
+
+    def _compute_cash_collected(self):
+        Move = self.env["account.move"].sudo()
+        for ride in self:
+            entries = Move.search([("ref", "=like", f"Airport ride {ride.ride_id} - cash received by %"),
+                                   ("state", "=", "posted")]) if ride.is_airport_trip else Move
+            held = entries.line_ids.filtered(lambda l: l.debit and " - cash held by " in (l.name or ""))
+            ride.cash_collected = ", ".join(
+                f"{l.currency_id.format(l.amount_currency)} ({l.partner_id.name})" for l in held) or False
 
     @api.model
     def _trip_info_vals(self, payload):

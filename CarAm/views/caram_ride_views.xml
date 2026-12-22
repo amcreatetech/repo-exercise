@@ -73,6 +73,7 @@
                                     <field name="discount_amount" widget="monetary" options="{'currency_field': 'trip_currency_id'}"/>
                                     <field name="coupon_value" widget="monetary" options="{'currency_field': 'trip_currency_id'}"/>
                                     <field name="price_after_discount" widget="monetary" options="{'currency_field': 'trip_currency_id'}"/>
+                                    <field name="cash_collected" invisible="not cash_collected"/>
                                 </group>
                                 <group string="Commissions">
                                     <field name="driver_commission_amount" widget="monetary" options="{'currency_field': 'trip_currency_id'}"/>
