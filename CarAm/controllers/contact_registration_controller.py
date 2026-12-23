@@ -80,6 +80,13 @@ class ContactRegistrationController(http.Controller):
         return bank_account, liability_account, None
 
 
+    def _driver_coupon_product(self, env, company_id):
+        """Driver Coupon product from Compensation Products; None = legacy 'is_coupon' product."""
+        try:
+            return env["caram.ride"]._get_config_product("driver_coupon", company_id)
+        except UserError:
+            return None
+
     def create_driver_coupon_credit_note(
         self,
         env,
@@ -2301,7 +2308,8 @@ class ContactRegistrationController(http.Controller):
                 ride.sudo().write({"has_wallet_entries": True,"state": "paid"})
 
 
-                if ride.coupon_value > 0:
+                # airport ride: the coupon is a Rider Coupon line on the rider's invoice (_ensure_airport_invoice)
+                if ride.coupon_value > 0 and not ride.is_airport_trip:
                     card = env["loyalty.card"].sudo().search([("partner_id", "=", driver.id)], limit=1)
                     if not card:
                         return request.make_json_response(
@@ -2314,6 +2322,7 @@ class ContactRegistrationController(http.Controller):
                         driver,
                         ride.coupon_value,
                         ride.coupon_description,
+                        product=self._driver_coupon_product(env, company_id),
                         accounting_date=ride.paid_at,
                         note_from_api=ride.note_from_api,
                         api_payload=ride.api_payload,

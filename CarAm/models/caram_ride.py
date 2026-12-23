@@ -305,9 +305,11 @@ class CaramRide(models.Model):
                 # percent = company discount (Laravel also lowers the captain's fee); fixed = admin discount
                 ("discount", _("Company Discount") + pct(self.discount_percent) if self.discount_percent
                  else _("Admin Discount"), self.discount_amount),
+                # airport -> city: Laravel sends the fare before the coupon and the coupon in coupon_value
+                ("rider_coupon", self.coupon_description or _("Coupon"), self.coupon_value),
             ) if d[2]]
-            self._airport_doc("out_invoice", self.rider_id, fare_amount, currency, date, company, label,
-                              deductions=deductions)
+            self._airport_doc("out_invoice", self.rider_id, fare_amount - (self.coupon_value or 0.0), currency,
+                              date, company, label, deductions=deductions)
 
     def _airport_driver_bills(self):
         """Posted fee bills / refunds of this ride's external driver."""
