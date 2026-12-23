@@ -315,14 +315,18 @@ class CaramRide(models.Model):
             ("state", "=", "posted"), ("move_type", "in", ("in_invoice", "in_refund"))])
 
     def _sync_airport_shares(self):
-        """Airport ride shares, in company currency (SYP), from the posted documents so they always
-        match accounting, whatever the trip currency: driver = captain's bills (net of refunds),
-        company = rider's invoice converted at Odoo's rate (net of credit notes) - driver."""
+        """Airport ride shares, in company currency (SYP), from the posted documents, whatever the trip
+        currency: driver = captain's bills (net of refunds); company = rider's net fare (invoice and its
+        notes, in trip currency) at the completion rate of the original invoice - driver."""
         self.ensure_one()
         docs = self._airport_ride_docs(f"Airport ride {self.ride_id}")
         if not docs:
             return
-        fare = sum(docs.mapped("amount_total_signed"))
+        # rate fixed at completion (the original invoice); adjustments use it too, not their own date's rate
+        original = docs.filtered(lambda d: d.move_type == "out_invoice").sorted("id")[:1] or docs.sorted("id")[:1]
+        rate = (original.amount_total_signed / original.amount_total_in_currency_signed
+                if original.amount_total_in_currency_signed else 1.0)
+        fare = sum(docs.mapped("amount_total_in_currency_signed")) * rate
         bills = self._airport_driver_bills()
         # internal captain (no bill): keep the share Laravel sent
         driver = -sum(bills.mapped("amount_total_signed")) if bills else (self.driver_commission_amount or 0.0)
