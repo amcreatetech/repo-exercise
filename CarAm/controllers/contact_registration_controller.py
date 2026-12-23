@@ -2245,6 +2245,7 @@ class ContactRegistrationController(http.Controller):
                 ride.with_company(company_id)._ensure_airport_invoice(
                     ride.fare_amount, currency, accounting_date, company)
                 ride.with_company(company_id)._ensure_airport_driver_bill(ride.expense_amount, accounting_date)
+                ride._sync_airport_shares()
 
             # -------------------- Decide whether entries should be (re)created --------------------
             
@@ -2396,6 +2397,7 @@ class ContactRegistrationController(http.Controller):
                 date=payload.get("date"),
                 currency_id=payload.get("currency_id"),
             )
+            ride._sync_airport_shares()
             return request.make_json_response({"status": "success", "ride_id": ride.ride_id, **result}, status=200)
 
         except UserError as e:

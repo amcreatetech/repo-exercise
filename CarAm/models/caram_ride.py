@@ -106,9 +106,9 @@ class CaramRide(models.Model):
     price_before_discount = fields.Monetary(string="Original Fare", readonly=True, help="سعر الرحلة الأصلي قبل الكوبون والخصم.")
     price_after_discount = fields.Monetary(string="Net Fare (Paid by Rider)", readonly=True,
                                            help="ما يدفعه الراكب فعلاً = السعر الأصلي - الكوبون - خصم الشركة.")
-    driver_commission_amount = fields.Monetary(string="Driver Share", readonly=True, help="حصة الكابتن، بالليرة السورية دائماً حتى في رحلات الدولار.")
+    driver_commission_amount = fields.Monetary(string="Driver Share", readonly=True, help="حصة الكابتن، بالليرة السورية دائماً حتى في رحلات الدولار. في رحلات المطار يحسبها أودو من فاتورة الكابتن.")
     company_commission_amount = fields.Monetary(string="Company Share", readonly=True,
-                                                help="حصة الشركة، بالليرة السورية دائماً حتى في رحلات الدولار.")
+                                                help="حصة الشركة، بالليرة السورية دائماً حتى في رحلات الدولار. في رحلات المطار يحسبها أودو: فاتورة الراكب بسعر صرف أودو ناقص حصة الكابتن.")
 
     _TRIP_INFO_FIELDS = (
         "pickup_address", "dropoff_address", "distance_km", "passenger_name", "ride_type", "ride_status",
@@ -204,12 +204,13 @@ class CaramRide(models.Model):
             })],
         }
         for comp_type, label, value in deductions:
-            vals["invoice_line_ids"].append((0, 0, {
-                "product_id": self._get_config_product(comp_type, company.id).id,
-                "name": label,
-                "quantity": 1,
-                "price_unit": -value,
-            }))
+            deduction = self._get_config_product(comp_type, company.id)
+            line = {"product_id": deduction.id, "name": label, "quantity": 1, "price_unit": -value}
+            # coupons / discounts book to the product's Expense account, like /api/compensation credit notes
+            account = deduction.property_account_expense_id or deduction.categ_id.property_account_expense_categ_id
+            if account:
+                line["account_id"] = account.id
+            vals["invoice_line_ids"].append((0, 0, line))
         if origin:  # adjustment of an existing document: link it, the original is never edited
             if move_type in ("out_refund", "in_refund"):
                 vals["reversed_entry_id"] = origin.id
@@ -312,6 +313,20 @@ class CaramRide(models.Model):
         return self.env["account.move"].sudo().search([
             ("ref", "=like", f"Ride {self.ride_id} expense amount %"), ("partner_id", "=", self.driver_id.id),
             ("state", "=", "posted"), ("move_type", "in", ("in_invoice", "in_refund"))])
+
+    def _sync_airport_shares(self):
+        """Airport ride shares, in company currency (SYP), from the posted documents so they always
+        match accounting, whatever the trip currency: driver = captain's bills (net of refunds),
+        company = rider's invoice converted at Odoo's rate (net of credit notes) - driver."""
+        self.ensure_one()
+        docs = self._airport_ride_docs(f"Airport ride {self.ride_id}")
+        if not docs:
+            return
+        fare = sum(docs.mapped("amount_total_signed"))
+        bills = self._airport_driver_bills()
+        # internal captain (no bill): keep the share Laravel sent
+        driver = -sum(bills.mapped("amount_total_signed")) if bills else (self.driver_commission_amount or 0.0)
+        self.sudo().write({"driver_commission_amount": driver, "company_commission_amount": fare - driver})
 
     def _airport_driver_wallet_lines(self, bills, status):
         return self.env["loyalty.history"].sudo().search([
