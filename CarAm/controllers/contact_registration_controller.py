@@ -2227,6 +2227,11 @@ class ContactRegistrationController(http.Controller):
             # every invoice / bill / entry created for this ride from here on is linked to it (account.move.create)
             env = env(context=dict(env.context, caram_ride_id=ride.id))
             ride = ride.with_context(caram_ride_id=ride.id)
+            # documents booked before the ride reached Odoo (e.g. the airport cash receipt came first)
+            env["account.move"].sudo().search([
+                ("caram_ride_id", "=", False), "|", ("ref", "=", f"Airport ride {ride.ride_id}"),
+                ("ref", "=like", f"Airport ride {ride.ride_id} %")
+            ]).write({"caram_ride_id": ride.id})
 
             if trip_info:  # new ride or a later payRide (e.g. at the cash receipt): keep the latest details
                 ride.sudo()._write_trip_info(trip_info)

@@ -302,7 +302,9 @@ class CaramRide(models.Model):
             deductions = [d for d in (
                 ("rider_coupon", (self.coupon_description or _("Coupon")) + pct(self.coupon_percent),
                  self.rider_coupon_value),
-                ("discount", _("Company Discount") + pct(self.discount_percent), self.discount_amount),
+                # percent = company discount (Laravel also lowers the captain's fee); fixed = admin discount
+                ("discount", _("Company Discount") + pct(self.discount_percent) if self.discount_percent
+                 else _("Admin Discount"), self.discount_amount),
             ) if d[2]]
             self._airport_doc("out_invoice", self.rider_id, fare_amount, currency, date, company, label,
                               deductions=deductions)
