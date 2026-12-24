@@ -61,6 +61,7 @@ class CaramRide(models.Model):
     payment_mode = fields.Selection(
         [
             ("cash_only", "Cash"),
+            ("credit", "Credit (company account)"),
             ("cash_exceed", "Cash Exceed"),
             ("wallet_paid", "Wallet Paid"),
             ("wallet_cash", "Wallet and Cash"),
@@ -691,7 +692,7 @@ class CaramRide(models.Model):
             raise UserError(_("Wallet not found for driver."))
 
         # Add fine to rider and driver if exist  
-        if (is_airport_trip and payment_mode == "cash_only" and not commission_amount
+        if (is_airport_trip and payment_mode in ("cash_only", "credit") and not commission_amount
                 and not driver_penalty_amount and not rider_penalty_amount):
             # Airport cash ride: invoice the fare to the rider now; it is paid when the airport
             # employee receives the cash (/api/wallet_withdraw -> _book_airport_cash_receipt), which

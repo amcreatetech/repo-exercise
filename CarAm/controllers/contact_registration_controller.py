@@ -1297,6 +1297,15 @@ class ContactRegistrationController(http.Controller):
             # ponytail: matched on that fixed Laravel note; send an explicit ride_id if it ever changes.
             airport_match = re.fullmatch(r"طلب رحلة من المطار#(\d+)", note.strip())
             move = None
+            if airport_match and env["caram.ride"].sudo().search_count(
+                    [("ride_id", "=", airport_match.group(1)), ("payment_mode", "=", "credit")]):
+                # company customer billed on account: the dashboard wallet move is only a label,
+                # nothing is booked (no wallet line, no settlement); the invoice stays unpaid.
+                return request.make_json_response({
+                    "status": "Success",
+                    "message": "Company (credit) ride, wallet move ignored",
+                    "data": {"ride_id": airport_match.group(1)},
+                }, status=200)
             if airport_match:
                 state = "posted"
                 move = env["caram.ride"]._book_airport_cash_receipt(
@@ -2205,7 +2214,7 @@ class ContactRegistrationController(http.Controller):
                 if not payment_mode:
                     return request.make_json_response({"error": "payment_mode is required"}, status=400)
 
-                if payment_mode not in ["cash_only", "cash_exceed", "wallet_paid", "wallet_cash"]  and create_entries == False:
+                if payment_mode not in ["cash_only", "credit", "cash_exceed", "wallet_paid", "wallet_cash"]  and create_entries == False:
                     return request.make_json_response({"error": "Invalid payment_mode"}, status=400)
                 
                 ride = env["caram.ride"].sudo().with_company(company_id).create(
@@ -2253,7 +2262,7 @@ class ContactRegistrationController(http.Controller):
 
             # Completed airport cash ride: invoice the rider now, even when the driver's entries
             # (create_entries) come later with the cash receipt. Idempotent.
-            if ride.is_airport_trip and ride.payment_mode == "cash_only":
+            if ride.is_airport_trip and ride.payment_mode in ("cash_only", "credit"):
                 ride.with_company(company_id)._ensure_airport_invoice(
                     ride.fare_amount, currency, accounting_date, company)
                 ride.with_company(company_id)._ensure_airport_driver_bill(ride.expense_amount, accounting_date)
