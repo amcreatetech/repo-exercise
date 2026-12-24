@@ -77,7 +77,7 @@ class CaramRide(models.Model):
     api_payload = fields.Text(readonly=True)
     coupon_value = fields.Monetary(string="Driver-Compensated Coupon", default=0.0, readonly=True,
                                    help="كوبون الرحلات العادية: تتحمّله الشركة ويُعوَّض السائق عنه في محفظته. دائماً صفر في رحلات المطار.")
-    coupon_description = fields.Text(string="Coupon Code", readonly=True, help="كود الكوبون الذي استعمله الراكب، مثل Airport.")
+    coupon_description = fields.Char(string="Coupon Code", readonly=True, help="كود الكوبون الذي استعمله الراكب، مثل Airport.")
     coupon_credit_note_id = fields.Many2one("account.move", readonly=True)
     # Coupon the rider got on an airport ride, shown as a discount line on his invoice. Unlike
     # coupon_value it does NOT compensate the driver (Laravel cuts both shares by the coupon).
@@ -1365,6 +1365,7 @@ class CaramRide(models.Model):
         """Link accounting documents created before caram_ride_id existed, and give them a ref.
         Ride number comes from the wallet line description ("Ride commission 29600 (cash)") or the move ref."""
         cr = self.env.cr
+        cr.execute("UPDATE caram_ride SET coupon_description = NULL WHERE trim(coupon_description) = ''")
         cr.execute(r"""
             UPDATE account_move m SET caram_ride_id = r.id
               FROM loyalty_history h, caram_ride r
