@@ -2235,7 +2235,8 @@ class ContactRegistrationController(http.Controller):
                         "is_airport_trip": is_airport_trip,
                         "note_from_api": note_from_api,
                         "api_payload": api_payload,
-                        "coupon_value": coupon_value,
+                        # driver-compensated coupon: normal rides only, ignored on airport rides
+                        "coupon_value": 0.0 if is_airport_trip else coupon_value,
                         "coupon_description": coupon_description,
                     }
                 )

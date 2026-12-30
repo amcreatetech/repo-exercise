@@ -321,10 +321,8 @@ class CaramRide(models.Model):
                 # percent = company discount (Laravel also lowers the captain's fee); fixed = admin discount
                 ("discount", _("Company Discount") + pct(self.discount_percent) if self.discount_percent
                  else _("Admin Discount"), self.discount_amount),
-                # airport -> city: Laravel sends the fare before the coupon and the coupon in coupon_value
-                ("rider_coupon", self.coupon_description or _("Coupon"), self.coupon_value),
             ) if d[2]]
-            self._airport_doc("out_invoice", self.rider_id, fare_amount - (self.coupon_value or 0.0), currency,
+            self._airport_doc("out_invoice", self.rider_id, fare_amount, currency,
                               date, company, label, deductions=deductions)
 
     def _airport_driver_bills(self):
@@ -1381,6 +1379,8 @@ class CaramRide(models.Model):
         Ride number comes from the wallet line description ("Ride commission 29600 (cash)") or the move ref."""
         cr = self.env.cr
         cr.execute("UPDATE caram_ride SET coupon_description = NULL WHERE trim(coupon_description) = ''")
+        # driver-compensated coupon is for normal rides only (display; posted documents are untouched)
+        cr.execute("UPDATE caram_ride SET coupon_value = 0 WHERE is_airport_trip AND coupon_value <> 0")
         cr.execute(r"""
             UPDATE account_move m SET caram_ride_id = r.id
               FROM loyalty_history h, caram_ride r
