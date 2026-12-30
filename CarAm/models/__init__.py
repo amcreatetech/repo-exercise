@@ -10,5 +10,6 @@ from . import sale_subscription
 from . import sale_subscription_plan
 from . import product_template
 from . import caram_ride
+from . import fleet_vehicle
 from . import loyalty_card
 from . import account_partner_ledger

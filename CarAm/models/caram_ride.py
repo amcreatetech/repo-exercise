@@ -94,6 +94,9 @@ class CaramRide(models.Model):
     ride_status = fields.Char(readonly=True)
     zone_name = fields.Char(string="Zone", readonly=True)
     vehicle_type = fields.Char(readonly=True)
+    vehicle_plate = fields.Char(string="Plate Number", readonly=True, help="لوحة السيارة التي نُفّذت بها الرحلة، كما أرسلها Laravel.")
+    vehicle_id = fields.Many2one("fleet.vehicle", string="Company Vehicle", compute="_compute_vehicle_id", store=True, index=True,
+                                 help="سيارة الشركة في الأسطول بنفس رقم اللوحة. فارغ = سيارة خارجية.")
     requested_at = fields.Datetime(string="Created At", readonly=True)
     started_at = fields.Datetime(readonly=True)
     completed_at = fields.Datetime(readonly=True)
@@ -113,7 +116,7 @@ class CaramRide(models.Model):
 
     _TRIP_INFO_FIELDS = (
         "pickup_address", "dropoff_address", "distance_km", "passenger_name", "ride_type", "ride_status",
-        "zone_name", "vehicle_type", "requested_at", "started_at", "completed_at", "discount_amount",
+        "zone_name", "vehicle_type", "vehicle_plate", "requested_at", "started_at", "completed_at", "discount_amount",
         "discount_percent", "coupon_percent", "price_before_discount", "price_after_discount", "driver_commission_amount", "company_commission_amount",
     )
     move_ids = fields.One2many("account.move", "caram_ride_id", string="Accounting Documents", readonly=True)
@@ -126,6 +129,18 @@ class CaramRide(models.Model):
     driver_bill_id = fields.Many2one("account.move", string="Driver Bill", compute="_compute_driver_bill_id",
                                      help="فاتورة أجرة الكابتن الخارجي (ذمة دائنة له)، تُنشأ عند اكتمال الرحلة.")
     driver_bill_payment_state = fields.Selection(related="driver_bill_id.payment_state", string="Driver Bill Status")
+
+    @api.depends("vehicle_plate")
+    def _compute_vehicle_id(self):
+        # ponytail: a car added to the fleet later is not linked to its past rides; re-save the plate to relink.
+        for ride in self:
+            ride.vehicle_id = self.env["fleet.vehicle"]._caram_find_by_plate(ride.vehicle_plate)
+
+    def write(self, vals):
+        res = super().write(vals)
+        if "vehicle_plate" in vals:  # the vehicle (and its analytic account) is known now
+            self.sudo().move_ids._caram_apply_vehicle_analytic()
+        return res
 
     def _compute_driver_bill_id(self):
         for ride in self:

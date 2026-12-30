@@ -35,7 +35,28 @@ class AccountMove(models.Model):
             for vals in vals_list:
                 vals.setdefault("caram_ride_id", ride_id)
                 vals["ref"] = vals.get("ref") or ref
-        return super().create(vals_list)
+        moves = super().create(vals_list)
+        moves._caram_apply_vehicle_analytic()
+        return moves
+
+    def write(self, vals):
+        res = super().write(vals)
+        if vals.get("caram_ride_id"):  # linked to its ride afterwards (e.g. receipt booked before the ride)
+            self._caram_apply_vehicle_analytic()
+        return res
+
+    _CARAM_PL_TYPES = ("income", "income_other", "expense", "expense_direct_cost")
+
+    def _caram_apply_vehicle_analytic(self):
+        """Ride revenue and cost lines of a company-car ride go to the car's analytic account.
+        Lines that already have an analytic distribution are left as they are."""
+        for move in self.filtered("caram_ride_id"):
+            account = move.caram_ride_id.sudo().vehicle_id.caram_analytic_account_id
+            if not account:
+                continue
+            move.line_ids.filtered(
+                lambda l: l.account_id.account_type in self._CARAM_PL_TYPES and not l.analytic_distribution
+            ).write({"analytic_distribution": {str(account.id): 100}})
 
     def action_open_caram_ride(self):
         self.ensure_one()

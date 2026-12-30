@@ -58,6 +58,8 @@
                                     <field name="ride_status"/>
                                     <field name="zone_name"/>
                                     <field name="vehicle_type"/>
+                                    <field name="vehicle_plate"/>
+                                    <field name="vehicle_id"/>
                                 </group>
                                 <group string="Times">
                                     <field name="requested_at"/>

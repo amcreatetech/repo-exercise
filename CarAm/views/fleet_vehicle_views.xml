@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="fleet_vehicle_view_form_caram" model="ir.ui.view">
+        <field name="name">fleet.vehicle.form.caram</field>
+        <field name="model">fleet.vehicle</field>
+        <field name="inherit_id" ref="fleet.fleet_vehicle_view_form"/>
+        <field name="arch" type="xml">
+            <div name="button_box" position="inside">
+                <button name="action_open_caram_rides" type="object" class="oe_stat_button" icon="fa-car">
+                    <div class="o_stat_info">
+                        <span class="o_stat_value"><field name="caram_ride_count"/> / <field name="caram_ride_km" widget="float" digits="[16,0]"/> km</span>
+                        <span class="o_stat_text">Rides</span>
+                    </div>
+                </button>
+            </div>
+            <field name="driver_id" position="after">
+                <field name="caram_analytic_account_id"/>
+            </field>
+        </field>
+    </record>
+</odoo>
