@@ -2207,7 +2207,9 @@ class ContactRegistrationController(http.Controller):
                 [("ride_id", "=", ride_id)], limit=1
             )
             if not ride:
-                if fare_amount <= 0:
+                # free airport ride: net fare 0, the whole fare is the rider coupon
+                free_airport = is_airport_trip and fare_amount == 0 and float(payload.get("rider_coupon_value") or 0) > 0
+                if fare_amount <= 0 and not free_airport:
                     return request.make_json_response({"error": "fare_amount must be > 0"}, status=400)
                 if wallet_paid is None or float(wallet_paid) < 0:
                     return request.make_json_response({"error": "wallet_paid is required and must be >= 0"}, status=400)

@@ -158,6 +158,10 @@ class CaramRide(models.Model):
         """The trip-detail fields Laravel sent with a value; null means "not known", so the stored
         value is kept (Laravel always sends all keys). Datetimes: UTC "YYYY-MM-DD HH:MM:SS"."""
         vals = {key: payload[key] for key in self._TRIP_INFO_FIELDS if payload.get(key) is not None}
+        # free ride (whole fare is coupon): show it as a 100% coupon, Laravel sends coupon_percent null
+        if not vals.get("coupon_percent") and float(vals.get("price_before_discount") or 0) > 0 \
+                and float(payload.get("price_after_discount") if payload.get("price_after_discount") is not None else -1) == 0:
+            vals["coupon_percent"] = 100.0
         for key in ("requested_at", "started_at", "completed_at"):
             if key in vals:
                 try:
@@ -313,15 +317,16 @@ class CaramRide(models.Model):
         or by a cash receipt that reached Odoo first."""
         self.ensure_one()
         label = f"Airport ride {self.ride_id}"
-        if fare_amount and not self._airport_ride_docs(label):
-            pct = lambda p: f" ({p:g}%)" if p else ""
-            deductions = [d for d in (
-                ("rider_coupon", (self.coupon_description or _("Coupon")) + pct(self.coupon_percent),
-                 self.rider_coupon_value),
-                # percent = company discount (Laravel also lowers the captain's fee); fixed = admin discount
-                ("discount", _("Company Discount") + pct(self.discount_percent) if self.discount_percent
-                 else _("Admin Discount"), self.discount_amount),
-            ) if d[2]]
+        pct = lambda p: f" ({p:g}%)" if p else ""
+        deductions = [d for d in (
+            ("rider_coupon", (self.coupon_description or _("Coupon")) + pct(self.coupon_percent),
+             self.rider_coupon_value),
+            # percent = company discount (Laravel also lowers the captain's fee); fixed = admin discount
+            ("discount", _("Company Discount") + pct(self.discount_percent) if self.discount_percent
+             else _("Admin Discount"), self.discount_amount),
+        ) if d[2]]
+        # free ride: net fare 0, the coupon line cancels the fare line
+        if (fare_amount or deductions) and not self._airport_ride_docs(label):
             self._airport_doc("out_invoice", self.rider_id, fare_amount, currency,
                               date, company, label, deductions=deductions)
 
