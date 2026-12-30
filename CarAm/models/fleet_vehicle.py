@@ -1,11 +1,16 @@
+import re
+
 from odoo import api, fields, models
 
 _ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
 
 
 def normalize_plate(plate):
-    """Plates compare without spaces and with Arabic digits as Latin ("١٣ / ٣٩٦٧٥" == "13/39675")."""
-    return "".join((plate or "").translate(_ARABIC_DIGITS).split()).upper()
+    """Laravel plates are free text ("13/39675", "54\\60482", "57043\\17", "1339675", Arabic digits):
+    compare only the digit groups, short (governorate code) first, so the separator, its absence
+    and the order of the two parts don't matter."""
+    parts = re.findall(r"\d+", (plate or "").translate(_ARABIC_DIGITS))
+    return "".join(sorted(parts, key=lambda p: (len(p), p)))
 
 
 class FleetVehicle(models.Model):
