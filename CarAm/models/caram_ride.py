@@ -94,6 +94,7 @@ class CaramRide(models.Model):
     ride_status = fields.Char(readonly=True)
     zone_name = fields.Char(string="Zone", readonly=True)
     vehicle_type = fields.Char(readonly=True)
+    ride_note = fields.Text(string="Ride Note", readonly=True, help="ملاحظات الرحلة كما كُتبت في Laravel (ملاحظة الطلب وملاحظات الداشبورد).")
     vehicle_plate = fields.Char(string="Plate Number", readonly=True, help="لوحة السيارة التي نُفّذت بها الرحلة، كما أرسلها Laravel.")
     vehicle_id = fields.Many2one("fleet.vehicle", string="Company Vehicle", compute="_compute_vehicle_id", store=True, index=True,
                                  help="سيارة الشركة في الأسطول بنفس رقم اللوحة. فارغ = سيارة خارجية.")
@@ -116,7 +117,7 @@ class CaramRide(models.Model):
 
     _TRIP_INFO_FIELDS = (
         "pickup_address", "dropoff_address", "distance_km", "passenger_name", "ride_type", "ride_status",
-        "zone_name", "vehicle_type", "vehicle_plate", "requested_at", "started_at", "completed_at", "discount_amount",
+        "zone_name", "vehicle_type", "vehicle_plate", "ride_note", "requested_at", "started_at", "completed_at", "discount_amount",
         "discount_percent", "coupon_percent", "price_before_discount", "price_after_discount", "driver_commission_amount", "company_commission_amount",
     )
     move_ids = fields.One2many("account.move", "caram_ride_id", string="Accounting Documents", readonly=True)

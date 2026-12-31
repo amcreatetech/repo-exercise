@@ -48,6 +48,9 @@
 
                     <notebook>
                         <page string="Trip Details">
+                            <group invisible="not ride_note">
+                                <field name="ride_note" colspan="2"/>
+                            </group>
                             <group>
                                 <group string="Trip">
                                     <field name="passenger_name"/>
