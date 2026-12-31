@@ -2260,6 +2260,14 @@ class ContactRegistrationController(http.Controller):
                 return request.make_json_response({"error": "rider_coupon_value must be a number"}, status=400)
             if rider_coupon < 0:
                 return request.make_json_response({"error": "rider_coupon_value must be >= 0"}, status=400)
+            # Airport ride without rider_coupon_value (some Laravel paths omit it): the coupon is what
+            # the prices say is missing = before - after - company/admin discount.
+            before, after = payload.get("price_before_discount"), payload.get("price_after_discount")
+            if not rider_coupon and ride.is_airport_trip and before is not None and after is not None:
+                try:
+                    rider_coupon = max(0.0, float(before) - float(after) - float(payload.get("discount_amount") or 0))
+                except (TypeError, ValueError):
+                    rider_coupon = 0.0
             if rider_coupon and not ride.sale_invoice_id:  # only before the invoice exists
                 ride.sudo().write({"rider_coupon_value": rider_coupon})
 
