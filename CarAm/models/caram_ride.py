@@ -406,6 +406,18 @@ class CaramRide(models.Model):
                 diff = original.currency_id.round(fare_amount - booked)
                 receipt = Move.search([("ref", "=like", f"{label} - cash received by %"),
                                        ("state", "=", "posted")], limit=1)
+                if fare_amount == 0 and not docs.filtered(lambda m: m.move_type == "out_refund" and m.reversed_entry_id == original
+                                                           and m.amount_untaxed == original.amount_untaxed):
+                    # cancellation: credit note mirroring every line of the invoice (fare, coupon, discounts),
+                    # so revenue and coupon accounts are reversed too, even for a free ride (net 0)
+                    rev = original.with_context(caram_ride_id=self.id)._reverse_moves(
+                        [{"ref": adj_ref, "date": date, "invoice_date": date}])
+                    rev.action_post()
+                    if receipt and original.amount_untaxed:
+                        employee = receipt.line_ids.filtered(lambda l: l.balance > 0)[:1].partner_id
+                        self._airport_settle(rev, employee, original.amount_untaxed, original.currency_id, date,
+                                             f"{adj_ref} settled with {employee.name}", sign=-1)
+                    diff = original.currency_id.round(diff + original.amount_untaxed)  # rest = earlier adjustments
                 if diff:
                     adj = self._airport_doc("out_invoice" if diff > 0 else "out_refund", original.partner_id,
                                             abs(diff), original.currency_id, date, original.company_id, adj_ref,
