@@ -2192,6 +2192,10 @@ class ContactRegistrationController(http.Controller):
             # -------------------- Find Rider and Driver --------------------
             rider = env["res.partner"].sudo().browse(rider_id)
             driver = env["res.partner"].sudo().browse(driver_id)
+            # no driver_type sent: internal if he drives (or will drive) a fleet vehicle, else left empty
+            if not driver_type and env["fleet.vehicle"].sudo().with_context(active_test=False).search_count(
+                    ["|", ("driver_id", "=", driver.id), ("future_driver_id", "=", driver.id)]):
+                driver_type = "internal"
             if not rider.exists():
                 return request.make_json_response({"error": "Rider not found"}, status=404)
             if not driver.exists():
