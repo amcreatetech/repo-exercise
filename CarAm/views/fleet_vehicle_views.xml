@@ -25,6 +25,9 @@
         <field name="arch" type="xml">
             <field name="future_driver_id" position="after">
                 <field name="currency_id" column_invisible="True"/>
+                <field name="caram_ride_count" optional="show" sum="Total"/>
+                <field name="caram_ride_km" optional="show" sum="Total" widget="float" digits="[16,0]"/>
+                <field name="caram_driver_share" optional="show" sum="Total"/>
                 <field name="caram_company_share" optional="show" sum="Total"/>
             </field>
         </field>
