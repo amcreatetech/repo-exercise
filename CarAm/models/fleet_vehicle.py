@@ -24,10 +24,13 @@ class FleetVehicle(models.Model):
     caram_ride_km = fields.Float(string="Rides Distance (km)", digits=(16, 2), compute="_compute_caram_rides",
                                  help="مجموع كيلومترات الرحلات (بدون الطريق الفاضي)، للمقارنة مع العداد.")
 
-    @api.depends("caram_ride_ids.distance_km")
+    @api.depends("caram_ride_ids.distance_km", "caram_ride_ids.fare_amount", "caram_ride_ids.expense_amount")
     def _compute_caram_rides(self):
+        # cancelled ride = /api/ride/update set fare 0 and expense 0: not counted (free rides keep the driver fee)
+        # ponytail: a free ride with no driver fee looks cancelled too; add a cancelled flag if that happens
         data = {g.id: (count, km) for g, count, km in self.env["caram.ride"].sudo()._read_group(
-            [("vehicle_id", "in", self.ids)], ["vehicle_id"], ["__count", "distance_km:sum"])}
+            [("vehicle_id", "in", self.ids), "|", ("fare_amount", "!=", 0), ("expense_amount", "!=", 0)],
+            ["vehicle_id"], ["__count", "distance_km:sum"])}
         for vehicle in self:
             vehicle.caram_ride_count, vehicle.caram_ride_km = data.get(vehicle.id, (0, 0.0))
 
