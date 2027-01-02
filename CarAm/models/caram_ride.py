@@ -1397,10 +1397,6 @@ class CaramRide(models.Model):
         Ride number comes from the wallet line description ("Ride commission 29600 (cash)") or the move ref."""
         cr = self.env.cr
         cr.execute("UPDATE caram_ride SET coupon_description = NULL WHERE trim(coupon_description) = ''")
-        # ponytail: fleet drivers at upgrade time only; a driver added to the fleet later is fixed on the next upgrade
-        cr.execute("""UPDATE caram_ride r SET driver_type = 'internal'
-                      WHERE coalesce(r.driver_type, '') = '' AND EXISTS (SELECT 1 FROM fleet_vehicle v
-                            WHERE r.driver_id IN (v.driver_id, v.future_driver_id))""")
         # driver-compensated coupon is for normal rides only (display; posted documents are untouched)
         cr.execute("UPDATE caram_ride SET coupon_value = 0 WHERE is_airport_trip AND coupon_value <> 0")
         cr.execute(r"""
