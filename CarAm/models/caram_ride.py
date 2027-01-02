@@ -184,6 +184,10 @@ class CaramRide(models.Model):
                              ride.ride_id, other, ride.trip_currency_id.name)
                 continue
             ride.write(vals)
+            # company car (fleet plate): no driver share, the whole net fare is the company's
+            if ride.vehicle_id and vals.get("driver_commission_amount"):
+                ride.write({"company_commission_amount": float(vals.get("company_commission_amount") or 0)
+                            + float(vals["driver_commission_amount"]), "driver_commission_amount": 0.0})
 
     def _get_config_product(self, comp_type, company_id):
         """Product mapped to `comp_type` for the company, falling back to a parent company."""
