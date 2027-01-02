@@ -18,4 +18,15 @@
             </field>
         </field>
     </record>
+    <record id="fleet_vehicle_view_tree_caram" model="ir.ui.view">
+        <field name="name">fleet.vehicle.list.caram</field>
+        <field name="model">fleet.vehicle</field>
+        <field name="inherit_id" ref="fleet.fleet_vehicle_view_tree"/>
+        <field name="arch" type="xml">
+            <field name="future_driver_id" position="after">
+                <field name="currency_id" column_invisible="True"/>
+                <field name="caram_company_share" optional="show" sum="Total"/>
+            </field>
+        </field>
+    </record>
 </odoo>

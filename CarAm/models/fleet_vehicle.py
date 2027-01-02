@@ -23,16 +23,19 @@ class FleetVehicle(models.Model):
     caram_ride_count = fields.Integer(string="Rides", compute="_compute_caram_rides")
     caram_ride_km = fields.Float(string="Rides Distance (km)", digits=(16, 2), compute="_compute_caram_rides",
                                  help="مجموع كيلومترات الرحلات (بدون الطريق الفاضي)، للمقارنة مع العداد.")
+    caram_company_share = fields.Monetary(string="Company Share", currency_field="currency_id", compute="_compute_caram_rides",
+                                          help="مجموع حصة الشركة من رحلات السيارة (بدون الرحلات الملغاة)، بالليرة.")
 
-    @api.depends("caram_ride_ids.distance_km", "caram_ride_ids.fare_amount", "caram_ride_ids.expense_amount")
-    def _compute_caram_rides(self):
+    @api.depends("caram_ride_ids.distance_km", "caram_ride_ids.fare_amount", "caram_ride_ids.expense_amount",
+                 "caram_ride_ids.company_commission_amount")
+    def _compute_caram_rides(self):  # ponytail: shares are SYP (Laravel sends them in SYP even on USD rides)
         # cancelled ride = /api/ride/update set fare 0 and expense 0: not counted (free rides keep the driver fee)
         # ponytail: a free ride with no driver fee looks cancelled too; add a cancelled flag if that happens
-        data = {g.id: (count, km) for g, count, km in self.env["caram.ride"].sudo()._read_group(
+        data = {g.id: (count, km, share) for g, count, km, share in self.env["caram.ride"].sudo()._read_group(
             [("vehicle_id", "in", self.ids), "|", ("fare_amount", "!=", 0), ("expense_amount", "!=", 0)],
-            ["vehicle_id"], ["__count", "distance_km:sum"])}
+            ["vehicle_id"], ["__count", "distance_km:sum", "company_commission_amount:sum"])}
         for vehicle in self:
-            vehicle.caram_ride_count, vehicle.caram_ride_km = data.get(vehicle.id, (0, 0.0))
+            vehicle.caram_ride_count, vehicle.caram_ride_km, vehicle.caram_company_share = data.get(vehicle.id, (0, 0.0, 0.0))
 
     @api.model
     def _caram_find_by_plate(self, plate):
